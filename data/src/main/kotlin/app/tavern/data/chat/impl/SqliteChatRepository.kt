@@ -5,6 +5,7 @@ import android.content.Context
 import app.tavern.data.chat.ChatRepository
 import app.tavern.data.chat.ChatSession
 import app.tavern.data.chat.ImportMessage
+import app.tavern.data.chat.MessagePage
 import app.tavern.data.chat.StoredMessage
 import java.time.Instant
 import java.time.ZoneOffset
@@ -124,6 +125,57 @@ class SqliteChatRepository(context: Context) : ChatRepository {
             }
         }
     }
+
+    override fun messagePage(sessionId: String, limit: Int, beforeId: Long?): MessagePage {
+        if (limit <= 0) return MessagePage(emptyList(), hasMore = false)
+        // DESC 取 limit+1：多出来的那一条只用来判断"还有没有更早的"，不返回给调用方。
+        // 顺序：先按 id DESC（从新到旧）取，再反转成升序 —— 与 messages() 的顺序一致。
+        val sql = buildString {
+            append("SELECT id, is_user, is_system, content, send_date FROM ${TavernDatabase.TABLE_MESSAGES}")
+            append(" WHERE session_id = ?")
+            if (beforeId != null) append(" AND id < ?")
+            append(" ORDER BY id DESC LIMIT ?")
+        }
+        val args = buildList<String> {
+            add(sessionId)
+            if (beforeId != null) add(beforeId.toString())
+            add((limit + 1).toString())
+        }
+        val rows = helper.readableDatabase.rawQuery(sql, args.toTypedArray()).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    add(
+                        StoredMessage(
+                            id = cursor.getLong(0),
+                            isUser = cursor.getInt(1) != 0,
+                            isSystem = cursor.getInt(2) != 0,
+                            content = cursor.getString(3),
+                            sendDate = cursor.getString(4),
+                        ),
+                    )
+                }
+            }
+        }
+        return MessagePage(
+            messages = rows.take(limit).asReversed(),
+            hasMore = rows.size > limit,
+        )
+    }
+
+    override fun firstMessageId(sessionId: String): Long? =
+        helper.readableDatabase.rawQuery(
+            "SELECT MIN(id) FROM ${TavernDatabase.TABLE_MESSAGES} WHERE session_id = ?",
+            arrayOf(sessionId),
+        ).use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+        }
+
+    override fun hasUserMessage(sessionId: String): Boolean =
+        helper.readableDatabase.rawQuery(
+            "SELECT 1 FROM ${TavernDatabase.TABLE_MESSAGES}" +
+                " WHERE session_id = ? AND is_user = 1 LIMIT 1",
+            arrayOf(sessionId),
+        ).use { cursor -> cursor.moveToFirst() }
 
     override fun deleteSessionsForCard(cardId: String): Int =
         helper.writableDatabase.delete(

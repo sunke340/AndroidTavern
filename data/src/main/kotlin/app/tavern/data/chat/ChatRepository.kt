@@ -46,6 +46,14 @@ data class StoredMessage(
 )
 
 /**
+ * 一页消息 + "还有没有更早的"。
+ *
+ * `hasMore` 是**探测**出来的（多要一条再丢掉），不额外查 `COUNT(*)` ——
+ * 会话总条数会随收发变化，用总数判断会算错边界。
+ */
+data class MessagePage(val messages: List<StoredMessage>, val hasMore: Boolean)
+
+/**
  * 聊天记录的本地存储。**DB 是运行时唯一真相**，JSONL 只在导入/导出时生成
  * （见 `data/AGENTS.md`：不要学原版拿 JSONL 当数据库）。
  */
@@ -57,8 +65,31 @@ interface ChatRepository {
 
     fun deleteSession(id: String)
 
-    /** 一次读完一个会话的消息。分页接口等长聊天真的出现再加（见 ADR 0003 的约束）。 */
+    /**
+     * **一次读完**一个会话的消息（升序）。
+     *
+     * 只给两处用：导出（要完整）与生成前的历史（提示词要看到整场对话）。
+     * 界面显示走 [messagePage]，别拿这个铺时间线（ADR 0003：长聊天会 OOM）。
+     */
     fun messages(sessionId: String): List<StoredMessage>
+
+    /**
+     * 一页消息，**升序**返回，最多 [limit] 条；`beforeId = null` 表示"最新的一页"。
+     *
+     * 游标是 `id` 而不是偏移：删除只在 id 序列上留空洞，按 `id < beforeId` 取紧邻的更早一段，
+     * 不会漏也不会重（ADR 0003 的分页签名）。`limit <= 0` 返回空页。
+     */
+    fun messagePage(sessionId: String, limit: Int, beforeId: Long?): MessagePage
+
+    /**
+     * 会话**第一条**消息的 id；没有消息 = null。
+     *
+     * 分页之后"界面上窗口的第一条"不再等于会话的第一条，开场白判据要看这个。
+     */
+    fun firstMessageId(sessionId: String): Long?
+
+    /** 整个会话有没有用户消息（开场白只在"还没聊过"时出现）。 */
+    fun hasUserMessage(sessionId: String): Boolean
 
     /** 追加一条消息并更新会话的 `updated_at`。返回入库后的消息（带自增 id）。 */
     fun append(sessionId: String, isUser: Boolean, content: String): StoredMessage

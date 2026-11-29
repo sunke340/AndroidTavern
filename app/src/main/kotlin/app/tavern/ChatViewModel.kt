@@ -46,6 +46,7 @@ import app.tavern.core.regex.RegexPlacement
 import app.tavern.core.tokenizer.Tokens
 import app.tavern.data.cards.ImportResult
 import app.tavern.data.chat.ImportMessage
+import app.tavern.data.chat.StoredMessage
 import app.tavern.data.log.AppLog
 import app.tavern.data.settings.Persona
 import app.tavern.data.sessionstate.SessionScanStateRepository
@@ -743,7 +744,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        val stored = withContext(Dispatchers.IO) { chatRepository.messages(id) }
+        // 首屏只取最近一页（B6）：更早的由界面上滑时按需加载（见 [loadOlderHistory]）。
+        val page = withContext(Dispatchers.IO) {
+            chatRepository.messagePage(id, HistoryPageSize, beforeId = null)
+        }
+        // 会话级的两件事实：窗口第一页答不了"这是不是会话的第一条""整场有没有用户消息"
+        val firstId = withContext(Dispatchers.IO) { chatRepository.firstMessageId(id) }
+        val hadUser = withContext(Dispatchers.IO) { chatRepository.hasUserMessage(id) }
         val cardStyle = withContext(Dispatchers.IO) {
             settingsRepository.cardMessageStyle(session.cardId)
         }?.let { name -> runCatching { MessageStyle.valueOf(name) }.getOrNull() }
@@ -768,7 +775,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // 最后一条助手消息的 swipe 备选（老库里没有这张表时按"只有当前这一条"处理）
-        val lastAssistant = stored.lastOrNull()?.takeIf { !it.isUser }
+        val lastAssistant = page.messages.lastOrNull()?.takeIf { !it.isUser }
         val savedSwipes = if (lastAssistant != null) {
             withContext(Dispatchers.IO) { chatRepository.swipes(lastAssistant.id) }
         } else {
@@ -787,14 +794,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _state.update {
             it.copy(
                 gen = it.gen.copy(
-                    rows = stored.map { message ->
-                        ChatRow(
-                            uiKey = "m" + message.id,
-                            role = if (message.isUser) ChatRole.User else ChatRole.Assistant,
-                            content = message.content,
-                            dbId = message.id,
-                        )
-                    },
+                    rows = page.messages.map { it.toChatRow() },
+                    historyHasMore = page.hasMore,
+                    historyLoading = false,
+                    firstMessageId = firstId,
+                    sessionHasUserMessage = hadUser,
                     // 生成中状态按**归属**算：切回还在跑的那条会话时别把"生成中"清掉
                     // （以前一律清掉 → 用户能再发一条，旧流永远停不掉）
                     inflight = if (currentRound?.sessionId == id) it.gen.inflight else null,
@@ -817,7 +821,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 bookForced = bookOverride.forcedOn,
                 greetings = loadedCard?.let { greetingsOf(it) }.orEmpty(),
                 status = buildString {
-                    append("会话：${session.title}｜${stored.size} 条")
+                    append("会话：${session.title}｜${session.messageCount} 条")
                     if (loadedCard == null) append("｜这张卡已不在，只能看，不能聊")
                 })
         }
@@ -825,6 +829,58 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         applySessionProfileOverride(sessionConfig.profileId ?: cardConfig.profileId)
         // 预设同理：会话/卡指定了就加载那一份，否则回到全局选中的那份
         loadPresetIntoState(sessionConfig.presetName ?: cardConfig.presetName)
+    }
+
+    /**
+     * 上滑加载更早的一页（B6）。界面在"快翻到顶"时调；重复调用由 [GenState.historyLoading] 挡住。
+     *
+     * 游标**现取**（`rows` 头部那条的 `dbId`），不单独存 —— 撤回 / 删除 / 切会话都不用记得同步它。
+     */
+    fun loadOlderHistory() {
+        val snapshot = _state.value
+        val sessionId = snapshot.sessionId ?: return
+        if (snapshot.gen.historyLoading || !snapshot.gen.historyHasMore) return
+        val cursor = snapshot.gen.rows.firstNotNullOfOrNull { it.dbId } ?: return
+        _state.update { st ->
+            if (st.sessionId != sessionId) st else st.copy(gen = st.gen.copy(historyLoading = true))
+        }
+        viewModelScope.launch {
+            val page = withContext(Dispatchers.IO) {
+                runCatching {
+                    chatRepository.messagePage(sessionId, HistoryPageSize, cursor)
+                }.getOrNull()
+            }
+            // 切了会话：这一页整个丢掉 —— **连 loading / hasMore 也不能写**。
+            // 只保护 rows 的话，新会话会卡在"加载中"或"没有更多"（旧 job 的污染面不止列表）。
+            val stillHere = _state.value.sessionId == sessionId
+            _state.update { st ->
+                when {
+                    st.sessionId != sessionId -> st
+                    page == null -> st.copy(gen = st.gen.copy(historyLoading = false))
+                    else -> {
+                        // 去重：同一个窗口被要了两次也不会插两遍（按 id 认，不认下标）
+                        val known = st.gen.rows.mapNotNullTo(HashSet<Long>()) { it.dbId }
+                        val older = page.messages.filterNot { it.id in known }.map { it.toChatRow() }
+                        st.copy(
+                            gen = st.gen.copy(
+                                rows = older + st.gen.rows,
+                                historyHasMore = page.hasMore,
+                                historyLoading = false,
+                            ),
+                        )
+                    }
+                }
+            }
+            if (page == null) {
+                if (stillHere) notify("更早的消息没读到")
+                AppLog.w("chat", "补页失败 session=${sessionId.take(8)} cursor=$cursor")
+            } else {
+                AppLog.i(
+                    "chat",
+                    "补一页 ${page.messages.size} 条（cursor=$cursor hasMore=${page.hasMore}）",
+                )
+            }
+        }
     }
 
     /**
@@ -975,27 +1031,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val sessionId = _state.value.sessionId ?: return
         val snapshot = _state.value
         val target = snapshot.greetings.getOrNull(index) ?: return
-        if (snapshot.gen.rows.any { it.role == ChatRole.User }) {
+        // 判据是**整场有没有用户消息**（会话级事实），不是"窗口里有没有" —— 分页之后
+        // 窗口可能一条用户消息都没有，而会话早就聊过几百轮了。
+        if (snapshot.gen.sessionHasUserMessage) {
             notify("这条会话已经聊过了：换开场白只能开新会话")
             return
         }
         viewModelScope.launch {
-            val stored = withContext(Dispatchers.IO) { chatRepository.messages(sessionId) }
-            val first = stored.firstOrNull()
-            if (first != null && !first.isUser) {
-                withContext(Dispatchers.IO) { chatRepository.updateMessage(first.id, target) }
-                _state.update { current ->
-                    if (current.sessionId != sessionId) current
-                    else current.copy(
-                        gen = current.gen.copy(
-                            // 第一条换掉正文，key / dbId 不动（K1：行身份不因正文变化而变）
-                            rows = current.gen.rows.mapIndexed { i, r ->
-                                if (i == 0) r.copy(content = target) else r
-                            },
-                        ),
-                    )
-                }
-            } else if (stored.isEmpty()) {
+            // 只问"第一条是哪条"，不再整场读一遍（分页前这里读全量只是为了拿 first）
+            val firstId = withContext(Dispatchers.IO) { chatRepository.firstMessageId(sessionId) }
+            if (firstId == null) {
                 val saved = withContext(Dispatchers.IO) {
                     chatRepository.append(sessionId, isUser = false, content = target)
                 }
@@ -1003,7 +1048,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     if (current.sessionId != sessionId) current
                     else current.copy(
                         gen = current.gen.copy(
-                            rows = listOf(ChatRow("m" + saved.id, ChatRole.Assistant, target, saved.id)),
+                            rows = listOf(saved.toChatRow()),
+                            firstMessageId = saved.id,
+                            historyHasMore = false,
+                        ),
+                    )
+                }
+            } else {
+                withContext(Dispatchers.IO) { chatRepository.updateMessage(firstId, target) }
+                _state.update { current ->
+                    if (current.sessionId != sessionId) current
+                    else current.copy(
+                        gen = current.gen.copy(
+                            // 第一条换掉正文，key / dbId 不动（K1：行身份不因正文变化而变）。
+                            // 按 dbId 认那一行：它在窗口里可能是第 7 行（前面还翻过更早的页）。
+                            rows = current.gen.rows.map { row ->
+                                if (row.dbId == firstId) row.copy(content = target) else row
+                            },
                         ),
                     )
                 }
@@ -2583,6 +2644,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    /**
+     * 上滑加载的更早的那一页大小（B6）。首屏同样用这个值。
+     *
+     * 50：一屏通常 6~10 条，翻 5~8 屏才有"到顶"感；再大首屏就白读。
+     */
+    private val HistoryPageSize = 50
+
+    /** 库里的一行 → 界面的一行（`uiKey` 的身份规则见 [ChatRow] 的 K1–K5）。 */
+    private fun StoredMessage.toChatRow(): ChatRow = ChatRow(
+        uiKey = "m" + id,
+        role = if (isUser) ChatRole.User else ChatRole.Assistant,
+        content = content,
+        dbId = id,
+    )
+
     /** 原版"继续"在请求末尾追加的那条 system 提示（证据：fixtures/expected/P0-6-continue.json）。 */
     private val continueHint =
         ChatMessage(ChatRole.System, "[Continue your last message without repeating its original content.]")
@@ -2745,7 +2821,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     if (st.sessionId != sessionId) st
                     else st.copy(gen = st.gen.copy(rows = st.gen.rows.map { row ->
                             if (row.uiKey == userInputKey) row.copy(dbId = userMessageId) else row
-                        }))
+                        }, sessionHasUserMessage = true))
                 }
                 refreshSessions()
             }
@@ -3307,11 +3383,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             target.dbId?.let { id ->
                 withContext(Dispatchers.IO) { chatRepository.deleteMessage(id) }
             }
+            // 删掉的可能是最后一条用户消息、也可能是会话第一条 → 两个会话级事实都重算
+            val hasUser = withContext(Dispatchers.IO) { chatRepository.hasUserMessage(sessionId) }
+            val firstNow = withContext(Dispatchers.IO) { chatRepository.firstMessageId(sessionId) }
             _state.update { current ->
                 if (current.sessionId != sessionId) current
                 else current.copy(
                     gen = current.gen.copy(
                         rows = current.gen.rows.filterNot { it.uiKey == uiKey },
+                        sessionHasUserMessage = hasUser,
+                        firstMessageId = firstNow,
                         // 删掉最后一条 = swipe 备选也一起没了（库里是 ON DELETE CASCADE）
                         lastSwipes = if (wasLast) emptyList() else current.gen.lastSwipes,
                         lastSwipeId = if (wasLast) 0 else current.gen.lastSwipeId,
@@ -3360,6 +3441,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // K4：组合存活期内**不从库里重建** —— 那就地移除这一段，其余行的 key 一动不动。
             // 只有真的全删掉了才动界面；删失败就保留原样并如实提示（重进会话会看到实际结果）。
             val done = failed == 0
+            // 撤回可能删掉最后一条用户消息、也可能删到会话第一条 → 两个会话级事实都重算
+            // （不重算的话开场白箭头永远不回来，或者永远贴在一条已经不在的消息上）
+            val hasUser = if (done) {
+                withContext(Dispatchers.IO) { chatRepository.hasUserMessage(sessionId) }
+            } else {
+                snapshot.gen.sessionHasUserMessage
+            }
+            val firstNow = if (done) {
+                withContext(Dispatchers.IO) { chatRepository.firstMessageId(sessionId) }
+            } else {
+                snapshot.gen.firstMessageId
+            }
             _state.update { current ->
                 if (current.sessionId != sessionId) current
                 else current.copy(
@@ -3368,6 +3461,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         // 被删掉的那批里可能有最后一条助手消息，它的 swipe 备选也跟着没了
                         lastSwipes = if (done) emptyList() else current.gen.lastSwipes,
                         lastSwipeId = if (done) 0 else current.gen.lastSwipeId,
+                        sessionHasUserMessage = hasUser,
+                        firstMessageId = firstNow,
                     ),
                     input = if (done) target.content else current.input,
                     // 列表削短后要回到最底部（用户 2026-11-25：撤回后停在半空）

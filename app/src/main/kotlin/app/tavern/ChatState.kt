@@ -256,6 +256,20 @@ data class GenState(
     val inflight: Inflight? = null,
     /** 重新生成的收缩窗口；非 null = 那一行还挂着 `animateContentSize`（见 [Collapse]）。 */
     val collapse: Collapse? = null,
+    // ---- 分页（B6）：时间线只装"最近 N 条 + 翻过的页"，下面是这几件事的事实 ----
+    /** 还有更早的历史没加载（false = 已经到会话第一条）。 */
+    val historyHasMore: Boolean = false,
+    /** 有一页历史在路上：挡住重复触发（界面每滚一下都会问一次）。 */
+    val historyLoading: Boolean = false,
+    /**
+     * 会话**第一条**消息的 id；null = 这个会话还没有消息。
+     *
+     * 分页之后"窗口的第一条"不再等于会话第一条 —— 开场白判据（箭头贴在哪、翻的是哪一条）
+     * 只能认这个字段。
+     */
+    val firstMessageId: Long? = null,
+    /** 整个会话有没有用户消息（不是"窗口里有没有"）：开场白只在还没聊过时出现。 */
+    val sessionHasUserMessage: Boolean = false,
     /**
      * 最后一条助手消息的 swipe 备选（对齐原版 `swipes[]`：**当前显示的那条也在里面**）。
      * 只有最后一条能翻 —— 原版 `isMessageSwipeable` 也是这么判的。

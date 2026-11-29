@@ -135,7 +135,3 @@ internal fun effectiveBookNames(state: UiState): Set<String> =
 /** 解析后的正则集合。 */
 internal fun effectiveRegexNames(state: UiState): Set<String> =
     state.effectiveRegexIds ?: state.regexScripts.map { it.name }.filter { it.isNotBlank() }.toSet()
-
-/** 会话里是否已经有用户消息（开场白切换只看这个）。 */
-internal fun hasUserMessage(state: UiState): Boolean =
-    state.transcript.any { it.role == app.tavern.core.model.ChatRole.User }

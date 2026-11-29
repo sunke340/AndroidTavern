@@ -251,6 +251,22 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
         }
     }
 
+    // 上滑加载更早的历史（B6）。反排列表里"上方"= 下标大，末项快到头就补一页。
+    // `derivedStateOf` 只算条件（读布局、不产生副作用）；真正的加载放在 effect 里，
+    // 并且把 `rows.size` / `hasMore` 当 key —— 补完一页、或者失败后再滚一次都能重新触发。
+    val nearHistoryTop by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            last >= info.totalItemsCount - 3
+        }
+    }
+    LaunchedEffect(nearHistoryTop, state.gen.rows.size, state.gen.historyHasMore) {
+        if (nearHistoryTop && state.gen.historyHasMore && !state.gen.historyLoading) {
+            viewModel.loadOlderHistory()
+        }
+    }
+
     // 新消息进列表：列表用了稳定 key，插到头部时会**锚住原来那条** —— 新气泡于是停在视口外，
     // 观感就是"掉到输入框下面、不会自动滚到底部"（用户 2026-11-26 报的）。
     // 所以贴底时显式回 index 0；自己发的那条无论如何都回底（发了就该看见），
@@ -1008,13 +1024,13 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                     }
                 }
                 // 开场白翻页（用户 2026-11-25 第 3 条）：只在"还没说过话 + 不止一条"时出现。
-                // 箭头贴在第一屏最上面那条气泡的**上沿**，和气泡同一个 item —— 翻页时一起动，不会脱节。
-                val canSwitchGreeting = state.greetings.size > 1 &&
-                    state.gen.rows.none { it.role == ChatRole.User }
-                val shownGreeting = greetingIndexOf(
-                    state.greetings,
-                    state.gen.rows.firstOrNull()?.content,
-                )
+                // 判据是**会话级事实**，不是"窗口里有没有"：分页之后窗口只是最近 N 条（B6），
+                // 窗口的第一条根本不一定是开场白（可能就是第 300 条）。
+                val canSwitchGreeting = state.greetings.size > 1 && !state.gen.sessionHasUserMessage
+                // 开场白正文只在"会话第一条已经在窗口里"时才取得到；没翻到那儿就取不到 → 不挂箭头
+                val firstLoadedRow = state.gen.rows.firstOrNull()
+                    ?.takeIf { state.gen.firstMessageId != null && it.dbId == state.gen.firstMessageId }
+                val shownGreeting = greetingIndexOf(state.greetings, firstLoadedRow?.content)
                 // key = 行的**身份**（`uiKey`），不是下标：
                 // 下标键在中间删一条之后会把后面每条都换 key → 整列重播淡入（v161 的病根）。
                 itemsIndexed(
@@ -1023,7 +1039,8 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                 ) { index, row ->
                     val isInflightRow = inflightNow != null && row.uiKey == inflightNow.uiKey
                     val isLastSettled = row.uiKey == state.gen.rows.lastOrNull()?.uiKey
-                    val isFirstSettled = row.uiKey == state.gen.rows.firstOrNull()?.uiKey
+                    // "会话第一条"按 **dbId** 认：窗口第一条在分页之后可能是中间某条
+                    val isSessionFirst = state.gen.firstMessageId != null && row.dbId == state.gen.firstMessageId
                     // 动作入口从"长按出抽屉"改成了气泡底下一排按钮（用户 2026-11-25 第 11 条）：
                     // 长按现在交给文字选择，按钮常驻可见，不用猜哪里能按。
                     val isLast = isLastSettled
@@ -1061,13 +1078,13 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                     } else {
                         Modifier
                     }
-                    val isGreetingSlot = canSwitchGreeting && isFirstSettled
+                    val isGreetingSlot = canSwitchGreeting && isSessionFirst
                     // 「这条是不是开场白」和「能不能翻页」是两件事（用户 2026-11-25：
                     // 单开场白的会话里开场白气泡底下还挂着动作行，多开场白时才没有 —— 前后不一致）。
-                    // 判据只看"这条是不是那张卡的开场白"：会话第一条 + 还没人说过话 + 内容对得上。
-                    val isGreetingMessage = isFirstSettled &&
+                    // 判据只看"这条是不是那张卡的开场白"：**会话第一条** + 还没人说过话 + 内容对得上。
+                    val isGreetingMessage = isSessionFirst &&
                         shownGreeting >= 0 &&
-                        state.gen.rows.none { it.role == ChatRole.User }
+                        !state.gen.sessionHasUserMessage
                     // 最后一条助手消息有多个 swipe 时，气泡下面挂一条 ‹ 2/3 ›（和开场白那条同款）
                     val showSwipeBar = !state.isStreaming && !isGreetingMessage &&
                         isLast && isAssistant && state.gen.lastSwipes.size > 1
@@ -1272,6 +1289,22 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                                 modifier = Modifier.align(
                                     if (isAssistant) Alignment.Start else Alignment.End,
                                 ),
+                            )
+                        }
+                    }
+                }
+                // 更早的历史正在加载：占一个 item 放在**最末**（反排列表里就是视觉最上方）。
+                // 追加在已加载消息之后，既有项的下标与 key 都不变（见 plan-message-paging §8.2）。
+                if (state.gen.historyLoading) {
+                    item(key = "history-loading") {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = Space.m),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "读取中…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
