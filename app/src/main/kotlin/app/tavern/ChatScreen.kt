@@ -284,7 +284,10 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
     // 那一刻整列会跳一下（用户 2026-11-26："占位出现前整个列表会往下缩一下"）。
     val sentNewUserRow = state.gen.inflight != null && state.gen.rows.lastOrNull()?.role == ChatRole.User
 
-    LaunchedEffect(state.gen.rows.size, state.gen.inflight?.roundId) {
+    // key 用**最后一行的身份**而不是 `rows.size`：分页往头部插旧消息也会改 size，
+    // 而"够不够得着回底"只该由"尾部有没有新东西"决定 —— 否则用户正翻着历史、回复还在流式，
+    // 补一页就会被拽回底部（B6-S2 发现）。
+    LaunchedEffect(state.gen.rows.lastOrNull()?.uiKey, state.gen.inflight?.roundId) {
         val mine = state.gen.rows.lastOrNull()?.role == ChatRole.User
         val roundStarted = state.gen.inflight != null
         if (!mine && !roundStarted && !atBottom) return@LaunchedEffect
