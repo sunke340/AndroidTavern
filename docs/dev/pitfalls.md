@@ -1435,3 +1435,18 @@ release），最后留下一个**空 release**（没有 asset）。拿它当回�
 - 只在**这次 tag 从来没建成 release**（tag run 在出包步骤之前就红了）时才能挪 tag；
 - 只要 release 已经出现过，**就换新号**（`apk-mNNN+1`），别动旧 tag；
 - 真要清理，得在网页上把旧 release 删掉（本机没有能删 release 的凭据）。
+
+## 验世界书不能把触发词放在"扫描窗口"外（2026-11-29，自己踩的）
+
+给 B6 做验收数据时，我把世界书触发词放在**第 1 条**（想验证"提示词读的是全量历史"），结果真机上
+条目没触发 —— 差点当成"分页把历史截断了"。查代码才想起：扫描只看聊天**最后 N 条**，
+`LorebookScanSettings.scanDepth` 默认 **2**（`LorebookScanner.depthText()` 取
+`depthBuffer.subList(0, depth)`）。
+
+判据修正：
+
+- 要验"扫描能看见很早的历史"，**必须把条目的 `scanDepth` 调大**（上限 `MAX_SCAN_DEPTH = 1000`），
+  否则测的是"窗口内匹配"，与 S1/B6 无关；
+- 反过来，**默认档（scanDepth=2）下，早期的 `{{user}}`/`{{char}}` 类触发词永远不命中**是既有行为，
+  不是 bug —— 别按"世界书坏了"去修；
+- 测试数据的触发词要么放进最后几条，要么显式写 `scanDepth`。
