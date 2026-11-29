@@ -1,8 +1,33 @@
 # 消息分页（B6）技术设计
 
-> 状态：**设计稿，未实施**（2026-11-29）。来源：[plan-chatviewmodel-split.md](plan-chatviewmodel-split.md) 的 B6 一节
-> 和 ADR 0003 的「分页仍要做」。**开工前要用户点头的只有 §4 的 D1**（生成路径读全量历史）。
-> 依据：`data/chat/*`、`ChatViewModel` 的会话/发送链、`ChatScreen` 的列表与跟随机关（本文标了「已验证」的都是读代码读出来的，不是推断）。
+> 状态：**S1 已实施**（`e939f4d`，2026-11-29）；**S2 / S3 未做**。本文是设计稿，不是验收记录。
+> 来源：[plan-chatviewmodel-split.md](plan-chatviewmodel-split.md) 的 B6 一节和 ADR 0003 的「分页仍要做」。
+> 依据：`data/chat/*`、`ChatViewModel` 的会话/发送链、`ChatScreen` 的列表与跟随机关。
+
+## 审核修订（2026-11-29，逐条对着代码复核之后）
+
+设计稿本身是 AI 写的，下面这几处是复核时改正的，**实施以修订后的为准**：
+
+1. **D1 的事实全部复核成立**：`PromptBuilder.build` 把整份 `history` 原样拼进 messages（无预算）、
+   `LorebookScanner.MAX_SCAN_DEPTH = 1000`、全量读只有 3 个调用点、生成链只有 `beginCompletion`
+   （三条入口：`send` / `regenerateLast` / `continueLast`）。S1 已按此实施。
+2. **D4 仍是推断，不是已保证**：能确认的只有"新页插到 `rows` 头部 = `displayRows.asReversed()` 的尾部、
+   已有项的下标与 key 都不变"；Compose 在 `reverseLayout` 下到底按 item 还是按内容高度锚定，
+   **没读源码验证**。所以：真机先验，证伪再上兜底，别提前写补偿。
+3. **§8.1 的触发方式原先写错了**：`derivedStateOf` 只适合算条件，副作用必须落 `LaunchedEffect` /
+   `snapshotFlow`。S2 的正确形态是 —— `derivedStateOf` 算 `nearTop`，`LaunchedEffect(nearTop, rows.size,
+   hasMore)` 里调加载（`rows.size` 变化让"连续翻页"和"失败后重试"都能重新触发），VM 再用
+   `historyLoading` 兜一层防重入。
+4. **§5 第 5 条（切会话）的范围要扩大**：旧 paging job 落地时除了 `rows`，还会写
+   `historyLoading` / `historyHasMore`。**三个字段都要按 `st.sessionId == sessionId` 门住** ——
+   只保护列表的话，新会话会卡在"加载中"或"没有更多"。
+5. **D7 的推论不能当数据层不变量**：`importSession` 可以把"只有助手消息"的历史导进来，所以
+   "没有用户消息 ⟹ 至多一条"只在**正常使用**下成立。判据必须是 `firstMessageId`（这一行是不是会话第一条），
+   `hasUserMessage` 只决定"要不要出现翻页箭头"；"窗口第一条"只在"它确实是会话第一条"时才可用。
+6. **F 的边界要写成可数的表**（S2 自测用）：`limit+1` 探测；DESC 取 `limit+1` 条后**丢掉最旧那条**再反转成升序；
+   `limit <= 0` 直接返回空。期望值：0 条 → 空 + `hasMore=false`；1 / 49 / 50 条 → 全给 + false；
+   51 条 → 50 条 + true；100 → 50 + true；101 → 50 + true（第二页 51 条 → 50 + false）。
+   空会话首屏 → 空 + false。索引 `(session_id, id)` 同时满足过滤与 `ORDER BY id DESC`，**不需要迁移**。
 
 ## 0. 一句话
 
@@ -44,7 +69,7 @@
 
 | 步 | 做什么 | 怎么验 | 回退 |
 |---|---|---|---|
-| **S1** | 生成路径的历史来源从 `rows` 换成 `loadPromptHistory()`（DB 全量，排除被重生成那一行改用 `dbId`）。**不动分页** | 请求预览与旧版逐字相同：发送 / 重新生成 / 继续 / 世界书命中（同一会话同一条消息） | 一个 commit |
+| **S1** ✅ `e939f4d` | 生成路径的历史来源从 `rows` 换成 `loadPromptHistory()`（DB 全量，排除被重生成那一行改用 `dbId`）。**不动分页** | 请求预览与旧版逐字相同：发送 / 重新生成 / 继续 / 世界书命中（同一会话同一条消息） | 一个 commit（`git revert e939f4d`） |
 | **S2** | 数据层分页 API + 首屏 50 + 上滑加载 + `GenState` 四个新字段 + 界面触发；同一批把 D7 的会话级事实接上 | 300+ 条会话：首屏、上滑、不跳、撤回/删除/重生成/切会话 | 一个 commit |
 | **S3** | 收尾：失败重试与提示、debug 自检日志、兼容矩阵与状态页 | 断网下上滑（不崩、可重试）；日志里 `paged=… cursor=… hasMore=…` | 一个 commit |
 

@@ -2755,11 +2755,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // 长会话下 `Tokens.countAsMessage` 要按历史逐条编码，卡顿几百毫秒是常态。
             val worldInfo: LorebookScanResult
             val messages: List<ChatMessage>
+            // 声明提到 try 外面：下面那条"发送"日志要按它数 repeat（用户轮次），日志在 try 之后
+            var history: List<ChatMessage> = emptyList()
             try {
                 // 历史**从库里读**，不再从界面上那份 `rows` 拼：两者在"已提交"这件事上等价，
                 // 但 `rows` 以后会变成"只加载最近 N 条"的窗口（B6），提示词不能跟着窗口走。
                 // 位置也有讲究：必须在上面那次 append 之后 —— 本轮的用户消息此时才在库里。
-                val history = loadPromptHistory(sessionId, excludeDbId = replace?.dbId)
+                history = loadPromptHistory(sessionId, excludeDbId = replace?.dbId)
                 val prepared = withContext(Dispatchers.Default) {
                     val scan = scanWorldInfo(characterCard, snapshot, history, scanState, globalEntries)
                     val built = PromptBuilder().build(
