@@ -115,7 +115,7 @@ internal fun showModelSheet(
             val live by viewModel.state.collectAsStateWithLifecycle()
             Column {
                 ThinkingEffortSlider(
-                    current = live.sessionOverride.reasoningEffort,
+                    current = live.config.sessionOverride.reasoningEffort,
                     effective = live.effectiveReasoningEffort,
                     onSelect = viewModel::useSessionReasoning,
                     // 抽屉贴着屏幕底部，键盘会盖掉一半：自定义值去「会话配置 → 模型」里改
