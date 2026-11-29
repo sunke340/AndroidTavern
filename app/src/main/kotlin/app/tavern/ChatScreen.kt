@@ -1296,16 +1296,24 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                         }
                     }
                 }
-                // 更早的历史正在加载：占一个 item 放在**最末**（反排列表里就是视觉最上方）。
-                // 追加在已加载消息之后，既有项的下标与 key 都不变（见 plan-message-paging §8.2）。
-                if (state.gen.historyLoading) {
-                    item(key = "history-loading") {
+                // 更早的历史：加载中 / 上一页失败。都占一个 item 放在**最末**（反排列表里就是视觉
+                // 最上方），追加在已加载消息之后，既有项的下标与 key 都不变（见 plan-message-paging §8.2）。
+                // 失败态**不自动重试**（滚动条件没变，再滚也不会触发）—— 点这一行才重试，避免失败循环。
+                if (state.gen.historyLoading || state.gen.historyError) {
+                    item(key = "history-edge") {
+                        val failed = state.gen.historyError && !state.gen.historyLoading
                         Box(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = Space.m),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = Space.m)
+                                .then(
+                                    if (failed) Modifier.clickable { viewModel.loadOlderHistory() }
+                                    else Modifier,
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                "读取中…",
+                                if (failed) "读取失败，点一下重试" else "读取中…",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

@@ -751,6 +751,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // 会话级的两件事实：窗口第一页答不了"这是不是会话的第一条""整场有没有用户消息"
         val firstId = withContext(Dispatchers.IO) { chatRepository.firstMessageId(id) }
         val hadUser = withContext(Dispatchers.IO) { chatRepository.hasUserMessage(id) }
+        // 分页自检（不额外查库）：没有更多历史时，首屏条数必须等于会话的条数
+        if (!page.hasMore && page.messages.size != session.messageCount) {
+            AppLog.e(
+                "chat",
+                "分页对账失败 session=${id.take(8)} 库里=${session.messageCount} 首屏=${page.messages.size}",
+            )
+        }
         val cardStyle = withContext(Dispatchers.IO) {
             settingsRepository.cardMessageStyle(session.cardId)
         }?.let { name -> runCatching { MessageStyle.valueOf(name) }.getOrNull() }
@@ -797,6 +804,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     rows = page.messages.map { it.toChatRow() },
                     historyHasMore = page.hasMore,
                     historyLoading = false,
+                    historyError = false,
                     firstMessageId = firstId,
                     sessionHasUserMessage = hadUser,
                     // 生成中状态按**归属**算：切回还在跑的那条会话时别把"生成中"清掉
@@ -842,7 +850,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (snapshot.gen.historyLoading || !snapshot.gen.historyHasMore) return
         val cursor = snapshot.gen.rows.firstNotNullOfOrNull { it.dbId } ?: return
         _state.update { st ->
-            if (st.sessionId != sessionId) st else st.copy(gen = st.gen.copy(historyLoading = true))
+            if (st.sessionId != sessionId) st
+            else st.copy(gen = st.gen.copy(historyLoading = true, historyError = false))
         }
         viewModelScope.launch {
             val page = withContext(Dispatchers.IO) {
@@ -852,11 +861,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             // 切了会话：这一页整个丢掉 —— **连 loading / hasMore 也不能写**。
             // 只保护 rows 的话，新会话会卡在"加载中"或"没有更多"（旧 job 的污染面不止列表）。
-            val stillHere = _state.value.sessionId == sessionId
             _state.update { st ->
                 when {
                     st.sessionId != sessionId -> st
-                    page == null -> st.copy(gen = st.gen.copy(historyLoading = false))
+                    // 失败：hasMore 保持原样（还能重试），界面改成"点一下重试"那一行
+                    page == null -> st.copy(gen = st.gen.copy(historyLoading = false, historyError = true))
                     else -> {
                         // 去重：同一个窗口被要了两次也不会插两遍（按 id 认，不认下标）
                         val known = st.gen.rows.mapNotNullTo(HashSet<Long>()) { it.dbId }
@@ -866,13 +875,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 rows = older + st.gen.rows,
                                 historyHasMore = page.hasMore,
                                 historyLoading = false,
+                                historyError = false,
                             ),
                         )
                     }
                 }
             }
             if (page == null) {
-                if (stillHere) notify("更早的消息没读到")
+                // 不再弹 Snackbar：界面上那行"点一下重试"就是出口，比一闪而过的提示好点
                 AppLog.w("chat", "补页失败 session=${sessionId.take(8)} cursor=$cursor")
             } else {
                 AppLog.i(

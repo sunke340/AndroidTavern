@@ -7,8 +7,8 @@
 # B5-0（2026-11-28）之后有两个目标文件：状态类型搬去 ChatState.kt 了，
 # 只盯 ChatViewModel 的话，"搬到 State 文件里继续长"就能绕过门禁。
 
-app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3255 public_fun=122 state_update=148
-app/src/main/kotlin/app/tavern/ChatState.kt nonblank=467 public_fun=0 state_update=0
+app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3265 public_fun=122 state_update=148
+app/src/main/kotlin/app/tavern/ChatState.kt nonblank=469 public_fun=0 state_update=0
 
 # B5-4（2026-11-29）：GenState 分组（行 / 流式 / 揭示 / 提示 7 个字段），**B5 全组收尾**。
 #   从这一批起**基线重定**：3138 / 453。之后任何一批都应当往下压，不再有分组脚手架可加 ——
@@ -26,6 +26,8 @@ app/src/main/kotlin/app/tavern/ChatState.kt nonblank=467 public_fun=0 state_upda
 #   State +14（4 个字段 + KDoc）。这是**分页本身的成本**（设计 §11 估 VM +60~90、State +8~12），
 #   不是脚手架 —— 到此为止 B6 的结构性开销都记完了，S3 只是收尾（日志/提示），不该再涨。
 #   如果后面还要涨，先问是不是把仓库逻辑写进了 VM。
+# B6-S3（2026-11-29）：收尾。VM +11（失败态 + 首屏对账日志 / 去掉重复的 Snackbar）、
+#   State +2（`historyError` 一个字段）。B6 到此结束；再涨就是别的东西了。
 # ---- 已移出到其它文件的量（防止用"搬文件"刷指标）----
 # B5-1（2026-11-28）：EditState 分组。**分组本身会有 10 行左右的声明脚手架**
 #   （一个 data class + 一句注释 + UiState 里多一个 edit 字段），这不是回归；

@@ -261,6 +261,8 @@ data class GenState(
     val historyHasMore: Boolean = false,
     /** 有一页历史在路上：挡住重复触发（界面每滚一下都会问一次）。 */
     val historyLoading: Boolean = false,
+    /** 上一页没读到。界面据此显示"点一下重试"；再滚一下不会自动重试（防失败循环）。 */
+    val historyError: Boolean = false,
     /**
      * 会话**第一条**消息的 id；null = 这个会话还没有消息。
      *
