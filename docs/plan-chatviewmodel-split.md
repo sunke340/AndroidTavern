@@ -386,9 +386,13 @@ Key 防抖时长不变。**单测**：不可得（依赖仓库）；只能真机
 - APK 与 commit 绑定：`TAVERN_BUILD_ID = github.sha`（可从 dex 里查出）；
 - `versionCode = github.run_number`（只增不减，不会拒装）；
 - release 资产自带 `digest: sha256:…`，本机 `sha256sum` 逐字节核对一致（`apk-m233` 实测）；
-- `tools/verify-apk.sh` 验 x.509 签名（x.509 摘要，不是文件摘要）。
-
-**【推断，未实测】**：tag 构建是否也会跑「出 debug APK」的 smoke 步骤（配置上看会，未逐条核对 run 的 step 明细）。
+- `tools/verify-apk.sh` 验 x.509 签名（x.509 摘要，不是文件摘要）；
+- **tag 构建也会跑「核对签名与 versionCode（冒烟）」**：核对 run `46221682449`（tag `apk-m239`）——
+  `出包` / `核对签名与 versionCode（冒烟）` / `公开 APK（回退点 tag）` 全 success，
+  `公开 APK（apk-latest release）` = skipped（与 `apk-m233` 那次一致）；
+- **下载卡住的真因是 IPv6 路径**（2026-11-29）：`release-assets.githubusercontent.com` 走 IPv6 时
+  **连不上**（连 45s 零字节），带 `-4` 立刻开始下；但吞吐只有 ~16 KB/s，15 MB 仍要 **16 分钟**
+  （实测 969s）。所以"很慢"和"连不上"是两件事，先 `-4` 再谈慢。
 
 **每批的验收记录必须写四个值**：commit sha、tag、APK 的 sha256、`BUILD_ID` 读数。
 ⚠️ **tag 只证明"这个 commit 被构建过"，不代表 APK 过了真机验收** —— 真机回执单独记。
@@ -457,6 +461,12 @@ Key 防抖时长不变。**单测**：不可得（依赖仓库）；只能真机
 | B5-3 / B5-4 | ⬜ 未开始 | — | — | Config / Gen |
 | B6 分页 | ⬜ 未开始（需先设计） | — | — | — |
 
+**B5-2b 的交付记录（四个值，2026-11-29）**：commit `e187130`｜tag `apk-m239`｜
+tag release 资产 sha256 `729c72ef376b76dedd10f0e6f8d6de670978b3b3dadc5edb856f78df311a5d34`（本机下载后复算一致）｜
+`BUILD_ID` 读数 = `e18713076a302028f65511ada892f81c265b0393`（`classes17.dex`）；
+签名 `55:E0:C6:…:0B:E7` 与仓库固定 debug key 一致（`tools/verify-apk.sh` 返回 `verified=true v2=true`）。
+⚠️ 真机验收**未做**，四条路径清单在 [status.md](dev/status.md)。
+
 **B5-2b 的两点（记录在案）**：
 
 1. **VM 非空行为什么没涨**：第二刀的 7 个字段引用 77 处，其中 15 处是 `_state.value.detailCardId ?: return`
@@ -493,7 +503,7 @@ Key 防抖时长不变。**单测**：不可得（依赖仓库）；只能真机
 | 2 | B4 风险 B（并发交错）的实际概率 | 待验证（推断为低） | 一次性临时构建：在 5 个写入口打"入口名 + 时间戳"，连打 20 字符后立刻保存档案；测完撤销。**风险 A（过期草稿）不靠测量，靠上面的操作序列复现** |
 | 3 | B6 向上翻页与 `reverseLayout=true` 的锚点配合 | 待验证（B6 前置） | 技术设计阶段先写"锚点补偿方案"，再在真机上用 300+ 条会话验 |
 | 4 | `EffectiveConfig` 用 `lazy(NONE)` 与"构造体重算"的实际开销差 | 待验证（推断可忽略） | B1 实施后对比 300+ 条会话的滚动帧时间（`scroll` 日志），两者语义都正确，只比开销 |
-| 5 | tag 构建是否也跑签名冒烟步骤 | 推断 | 查一次 tag run 的 job steps 明细 |
+| 5 | tag 构建是否也跑签名冒烟步骤 | **已验证会跑**（run `46221682449`，tag `apk-m239`：`核对签名与 versionCode（冒烟）` = success） | 查 tag run 的 job steps 明细 |
 | 6 | B1 迁移后 `data` 层 3 个文件的 import 是否有遗漏（本机编不了 data） | 待验证 | CI 的「出 debug APK」job 会编译 `:data`；红了按 `build-<sha7>.log` 修 |
 
 ---
