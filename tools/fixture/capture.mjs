@@ -45,6 +45,10 @@ const PROMPT_ORDER = arg('prompt-order', null) ? JSON.parse(arg('prompt-order'))
 const PERSONA_DESC = arg('persona-desc', null);
 // --persona-name：用户名（`{{user}}` 的来源，原版存在 name1）。走原版的 setUserName()。
 const PERSONA_NAME = arg('persona-name', null);
+// --chat0-mes：把原版内存里第一条消息（开场白）改成给定文本，再 Generate。
+// 用来录"第一条消息里的宏会被替换"（R4，`<user>` / `{{user}}`）：原版在拼提示词前会
+// 重新 substituteParams(chat[0].mes)（script.js:4490）。
+const CHAT0_MES = arg('chat0-mes', null);
 // --persona-position：人设描述的位置（原版 persona_description_positions 的数值：0/2/3/4/9）。
 const PERSONA_POSITION = arg('persona-position', null) ? Number(arg('persona-position')) : null;
 // --an-text / --an-depth / --an-role：作者注（原版存在 extension_prompts['2_floating_prompt']，
@@ -140,7 +144,7 @@ try {
 
     const skipWorldInfo = process.argv.indexOf('--no-wi') !== -1;
 
-    const result = await page.evaluate(async ({ character, skipWorldInfo, userTurns, wiSettings, importEmbeddedWorld, selectWorld, promptOrder, swipes, doContinue, personaDesc, personaName, personaPosition, anText, anDepth, anRole, anInterval, anPosition, forbidOverrides, promptContent, groupName }) => {
+    const result = await page.evaluate(async ({ character, skipWorldInfo, userTurns, wiSettings, importEmbeddedWorld, selectWorld, promptOrder, swipes, doContinue, personaDesc, personaName, personaPosition, chat0Mes, anText, anDepth, anRole, anInterval, anPosition, forbidOverrides, promptContent, groupName }) => {
         const S = await import('./script.js');
         const { getContext } = await import('./scripts/st-context.js');
 
@@ -273,6 +277,12 @@ try {
         for (let i = 0; i < 40 && !(getContext().chat?.length > 0); i++) {
             await new Promise(r => setTimeout(r, 250));
         }
+        // 录宏替换：改内存里的第一条（原版 Generate 会把它当 chat[0] 再 substituteParams 一次）
+        if (chat0Mes != null) {
+            const chat = getContext().chat;
+            if (!chat?.length) throw new Error('chat0-mes：聊天还没加载出来');
+            chat[0].mes = chat0Mes;
+        }
 
         const captured = [];
         const allCalls = [];
@@ -338,7 +348,7 @@ try {
                 chatLength: context.chat?.length ?? 0,
             },
         };
-    }, { character: CHARACTER, skipWorldInfo, userTurns: SEEDED_TURNS, wiSettings: WI_SETTINGS, importEmbeddedWorld: IMPORT_EMBEDDED, selectWorld: SELECT_WORLD, promptOrder: PROMPT_ORDER, swipes: SWIPES, doContinue: DO_CONTINUE, personaDesc: PERSONA_DESC, personaName: PERSONA_NAME, personaPosition: PERSONA_POSITION, anText: AN_TEXT, anDepth: AN_DEPTH, anRole: AN_ROLE, anInterval: AN_INTERVAL, anPosition: AN_POSITION, forbidOverrides: FORBID_OVERRIDES, promptContent: PROMPT_CONTENT, groupName: GROUP_NAME });
+    }, { character: CHARACTER, skipWorldInfo, userTurns: SEEDED_TURNS, wiSettings: WI_SETTINGS, importEmbeddedWorld: IMPORT_EMBEDDED, selectWorld: SELECT_WORLD, promptOrder: PROMPT_ORDER, swipes: SWIPES, doContinue: DO_CONTINUE, personaDesc: PERSONA_DESC, personaName: PERSONA_NAME, personaPosition: PERSONA_POSITION, chat0Mes: CHAT0_MES, anText: AN_TEXT, anDepth: AN_DEPTH, anRole: AN_ROLE, anInterval: AN_INTERVAL, anPosition: AN_POSITION, forbidOverrides: FORBID_OVERRIDES, promptContent: PROMPT_CONTENT, groupName: GROUP_NAME });
 
     if (!result.captured.length) {
         throw new Error(`没抓到请求。Generate 的错误：${result.error ?? '（无）'}\n上下文：${JSON.stringify(result.context)}\n期间发生的请求：${JSON.stringify(result.allCalls)}`);

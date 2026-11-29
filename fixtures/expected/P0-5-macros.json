@@ -1,0 +1,83 @@
+{
+  "_meta": {
+    "stVersion": "1.19.1",
+    "capturedAt": "2026-11-29T17:58:02.498Z",
+    "endpoint": "/api/backends/chat-completions/generate",
+    "how": "playwright + window.fetch 拦截，调用原版 Generate(\"normal\")",
+    "swipes": 0,
+    "continued": false,
+    "character": "Synthetic",
+    "world": null,
+    "wiSettings": null,
+    "maxPromptTokens": 3795,
+    "promptOrder": null,
+    "context": {
+      "name1": "小周",
+      "name2": "Synthetic",
+      "characterId": "7",
+      "chatId": "Synthetic - 2026-11-30@01h58m00s932ms",
+      "chatLength": 2
+    },
+    "generateError": null
+  },
+  "request": {
+    "type": "normal",
+    "messages": [
+      {
+        "role": "system",
+        "content": "Write Synthetic's next reply in a fictional chat between Synthetic and 小周."
+      },
+      {
+        "role": "system",
+        "content": "DESC-ALPHA first line\nDESC-ALPHA second line mentions 小周 and Synthetic"
+      },
+      {
+        "role": "system",
+        "content": "PERS-BETA"
+      },
+      {
+        "role": "system",
+        "content": "SCEN-GAMMA"
+      },
+      {
+        "role": "system",
+        "content": "[Example Chat]"
+      },
+      {
+        "role": "system",
+        "content": "EXAMPLE-DELTA-user line",
+        "name": "example_user"
+      },
+      {
+        "role": "system",
+        "content": "EXAMPLE-DELTA-char line",
+        "name": "example_assistant"
+      },
+      {
+        "role": "system",
+        "content": "[Start a new Chat]"
+      },
+      {
+        "role": "assistant",
+        "content": "小周 和 小周 在跟 Synthetic 与 Synthetic 说话；Synthetic、Synthetic。"
+      }
+    ],
+    "model": "gpt-4-turbo",
+    "temperature": 1,
+    "frequency_penalty": 0,
+    "presence_penalty": 0,
+    "top_p": 1,
+    "max_tokens": 300,
+    "stream": true,
+    "chat_completion_source": "openai",
+    "user_name": "小周",
+    "char_name": "Synthetic",
+    "group_names": [],
+    "include_reasoning": true,
+    "enable_web_search": false,
+    "request_images": false,
+    "request_image_resolution": "",
+    "request_image_aspect_ratio": "",
+    "custom_prompt_post_processing": ""
+  }
+}

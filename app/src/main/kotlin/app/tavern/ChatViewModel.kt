@@ -707,10 +707,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val session = withContext(Dispatchers.IO) {
             chatRepository.createSession(cardId = cardId, cardName = cardName, title = title)
         }
-        // 原版行为：新聊天的第一条就是卡里的 first_mes（见 P0-8 夹具）
+        // 原版行为：新聊天的第一条就是卡里的 first_mes（见 P0-8 夹具）。
+        // 落库前先过宏：老卡里常见 `<user>` / `{{user}}`，原版读取卡字段时就替换掉了（R4）。
         if (firstMessage.isNotBlank()) {
+            val stored = substituteMacros(firstMessage, cardName, _state.value.effectiveUserName)
             withContext(Dispatchers.IO) {
-                chatRepository.append(session.id, isUser = false, content = firstMessage)
+                chatRepository.append(session.id, isUser = false, content = stored)
             }
         }
         refreshSessions()
@@ -1052,9 +1054,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             // 只问"第一条是哪条"，不再整场读一遍（分页前这里读全量只是为了拿 first）
             val firstId = withContext(Dispatchers.IO) { chatRepository.firstMessageId(sessionId) }
+            // 换开场白同样先替换宏（和新建会话一致）
+            val stored = substituteMacros(target, card?.name ?: snapshot.cardName, snapshot.effectiveUserName)
             if (firstId == null) {
                 val saved = withContext(Dispatchers.IO) {
-                    chatRepository.append(sessionId, isUser = false, content = target)
+                    chatRepository.append(sessionId, isUser = false, content = stored)
                 }
                 _state.update { current ->
                     if (current.sessionId != sessionId) current
@@ -1067,7 +1071,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             } else {
-                withContext(Dispatchers.IO) { chatRepository.updateMessage(firstId, target) }
+                withContext(Dispatchers.IO) { chatRepository.updateMessage(firstId, stored) }
                 _state.update { current ->
                     if (current.sessionId != sessionId) current
                     else current.copy(

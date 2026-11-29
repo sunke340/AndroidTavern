@@ -28,6 +28,10 @@ internal object ExampleDialogue {
         val normalized = raw
             .replace("{{char}}", characterName)
             .replace("{{user}}", userName)
+            // 旧式尖括号宏（原版 macros.js 的 pre-env 列表，大小写不敏感）
+            .replace(Regex("<USER>", RegexOption.IGNORE_CASE), Regex.escapeReplacement(userName))
+            .replace(Regex("<(?:BOT|CHAR)>", RegexOption.IGNORE_CASE), Regex.escapeReplacement(characterName))
+            .replace(Regex("<CHARIFNOTGROUP>", RegexOption.IGNORE_CASE), Regex.escapeReplacement(characterName))
             .replace(Regex("<START>", RegexOption.IGNORE_CASE), "{Example Dialogue:}")
             .replace("\r", "")
 

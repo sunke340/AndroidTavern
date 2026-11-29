@@ -171,8 +171,18 @@ public class PromptBuilder {
                 Id.CHAT_HISTORY -> {
                     val blockStart = messages.size
                     messages += newChatMarker(group)
-                    // 历史消息原版也会逐条去掉 \r（"waste of tokens"，见 openai.js），这里照做
-                    messages += history.map { it.copy(content = it.content.replace("\r", "")) }
+                    // 历史消息原版也会逐条去掉 \r（"waste of tokens"，见 openai.js），这里照做。
+                    // **第一条**（开场白）还要过宏替换：原版每次拼提示词都会重新替换 `chat[0].mes`
+                    // （script.js:4490），老卡里的 `<user>` 就是靠这一步变成人设名的（R4）。
+                    messages += history.mapIndexed { index, message ->
+                        message.copy(
+                            content = if (index == 0) {
+                                substituteMacros(message.content, charName, userName)
+                            } else {
+                                message.content.replace("\r", "")
+                            },
+                        )
+                    }
                     // 作者注：插进**这一段历史**里（原版是往倒序的历史数组里 splice(depth)）。
                     // 位置 = 末尾往回 [AuthorNote.depth] 条；最少落在标记之后（夹具里它从不出现在
                     // `[Start a new Chat]` 之前）。
@@ -235,11 +245,7 @@ public class PromptBuilder {
         userName: String,
         outlets: Map<String, List<String>> = emptyMap(),
     ): String {
-        var out = text
-            .replace("{{charIfNotGroup}}", characterName)
-            .replace("{{char}}", characterName)
-            .replace("{{user}}", userName)
-            .replace("\r", "")
+        var out = substituteMacros(text, characterName, userName)
         // 出口：`{{outlet::名字}}` → 该出口激活的正文（`\n` 拼接）。原版在 macros.js 里做同一件事。
         // 原版对"没激活的出口"也是替换成空串（`getOutletPrompt(key) || ''`），所以这里不判 outlets 是否为空
         if (out.contains("{{outlet::")) {
@@ -278,3 +284,30 @@ public class PromptBuilder {
         const val CHAT_HISTORY = "chatHistory"
     }
 }
+
+/**
+ * 原版的宏替换（不含 outlet，那是拼提示词时的事）。
+ *
+ * 除了 `{{char}}` / `{{charIfNotGroup}}` / `{{user}}`，还认原版 `macros.js` 的**旧式尖括号宏**
+ * （`<USER>` / `<BOT>` / `<CHAR>` / `<CHARIFNOTGROUP>`，**不区分大小写**）——
+ * 老卡里常见 `<user>`，原版在读取卡字段与每次拼第一条消息时都会替换（2026-11-30，R4）。
+ *
+ * `<GROUP>` 不处理：本项目没有群聊，拼错一个名字比留个原样标签更糟。
+ */
+public fun substituteMacros(text: String, characterName: String, userName: String): String {
+    var out = text
+        .replace("{{charIfNotGroup}}", characterName)
+        .replace("{{char}}", characterName)
+        .replace("{{user}}", userName)
+        .replace("\r", "")
+    if (out.contains('<')) {
+        out = LEGACY_USER.replace(out, Regex.escapeReplacement(userName))
+        out = LEGACY_CHAR.replace(out, Regex.escapeReplacement(characterName))
+        out = LEGACY_CHAR_IF_NOT_GROUP.replace(out, Regex.escapeReplacement(characterName))
+    }
+    return out
+}
+
+private val LEGACY_USER = Regex("<USER>", RegexOption.IGNORE_CASE)
+private val LEGACY_CHAR = Regex("<(?:BOT|CHAR)>", RegexOption.IGNORE_CASE)
+private val LEGACY_CHAR_IF_NOT_GROUP = Regex("<CHARIFNOTGROUP>", RegexOption.IGNORE_CASE)

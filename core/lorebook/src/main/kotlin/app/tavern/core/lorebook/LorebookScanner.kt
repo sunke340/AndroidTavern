@@ -518,6 +518,12 @@ public class LorebookScanner(private val random: Random = Random.Default) {
         var result = text.replace("\r", "")
         if (settings.charName != CHAR_MACRO) result = result.replace(CHAR_MACRO, settings.charName)
         if (settings.userName != USER_MACRO) result = result.replace(USER_MACRO, settings.userName)
+        // 旧式尖括号宏（原版 macros.js:624-628，不区分大小写）：老世界书条目里也常见 `<user>`
+        if (result.contains('<')) {
+            result = LEGACY_USER.replace(result, Regex.escapeReplacement(settings.userName))
+            result = LEGACY_CHAR.replace(result, Regex.escapeReplacement(settings.charName))
+            result = LEGACY_CHAR_IF_NOT_GROUP.replace(result, Regex.escapeReplacement(settings.charName))
+        }
         return result
     }
 
@@ -652,3 +658,8 @@ public class LorebookScanner(private val random: Random = Random.Default) {
         val UNESCAPED_SLASH = Regex("(^|[^\\\\])/")
     }
 }
+
+// 旧式尖括号宏（原版 `macros.js` 的 pre-env 列表，大小写不敏感）。放文件级，companion 只留常量。
+private val LEGACY_USER = Regex("<USER>", RegexOption.IGNORE_CASE)
+private val LEGACY_CHAR = Regex("<(?:BOT|CHAR)>", RegexOption.IGNORE_CASE)
+private val LEGACY_CHAR_IF_NOT_GROUP = Regex("<CHARIFNOTGROUP>", RegexOption.IGNORE_CASE)

@@ -35,6 +35,18 @@ node tools/fixture/capture.mjs --out fixtures/expected/P0-5-prompt-basic.json
 | `online_status === 'no_connection'` 时 `Generate` 直接 early return，**不抛错** | 同上，日志只有 `Generate entered` | `setOnlineStatus('mock-model')` 把它骗成已连接 |
 | 每轮生成会把假回复写进聊天 | 第二次录出的 messages 变了（chatLength 1→2） | 录制前清掉 `data/default-user/chats/<角色>/`；`--keep-chat` 可保留 |
 
+## 2.4 第一条消息的宏：`--chat0-mes`
+
+```bash
+node tools/fixture/capture.mjs --out fixtures/expected/P0-5-macros.json \
+  --character Synthetic --no-wi --persona-name 小周 \
+  --chat0-mes '<user> 和 {{user}} 在跟 <BOT> 与 {{char}} 说话'
+```
+
+它把原版内存里的 `chat[0].mes` 换成给定文本再 Generate —— 原版拼提示词前会重新
+`substituteParams(chat[0].mes)`（`script.js:4490`），所以录到的是**替换后**的结果。
+`MacroGreetingFixtureTest` 拿它钉 `<USER>` / `<BOT>` / `<CHAR>` / `<CHARIFNOTGROUP>`。
+
 ## 2.5 两个夹具，两张卡
 
 | 夹具 | 卡 | 覆盖 |
