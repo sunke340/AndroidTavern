@@ -1449,3 +1449,17 @@ release），最后留下一个**空 release**（没有 asset）。拿它当回�
 - 反过来，**默认档（scanDepth=2）下，早期的 `{{user}}`/`{{char}}` 类触发词永远不命中**是既有行为，
   不是 bug —— 别按"世界书坏了"去修；
 - 测试数据的触发词要么放进最后几条，要么显式写 `scanDepth`。
+
+## CI 只在「铁律检查」失败时不挂日志（2026-11-30）
+
+「失败时公开日志」步骤只在纯 JVM / 出包两个 job 里；**铁律 job 失败时不会挂 `ci-log-*`**，
+直接下 `build-<sha>.log` 会得到 404。定位办法：查 `actions/runs/<id>/jobs`，看哪个 job 的
+**step** 红了（例如「ChatViewModel 不超过预算」）。这轮就是因为多了一行 import、棘轮预算没跟着改
+而红的 —— 本机改完预算/加行以后，**同一次提交里要再跑一遍 `check-viewmodel-size`**。
+
+## 复用 tag 前要看「当前」有没有 release（2026-11-30）
+
+tag run 失败不代表没建 release：只要**出包 job 成功**（哪怕铁律 job 红），release 已经建好了。
+这轮 `apk-m249` 第二次 run 就是：铁律红、出包绿 → release 指向 42babbf；再删 tag 重打，
+tag run 的发布步骤撞名失败（`Too many retries`），release 留在旧提交上。
+判据：`GET /releases/tags/<tag>` **在 push 前**查；不是 404 就**起新号**，别动旧 tag。
