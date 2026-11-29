@@ -41,6 +41,7 @@ import app.tavern.core.lorebook.withDisabled
 import app.tavern.core.preset.PresetDefaults
 import app.tavern.core.preset.PromptOrderCompat
 import app.tavern.core.prompt.PromptBuilder
+import app.tavern.core.prompt.substituteMacros
 import app.tavern.core.regex.RegexEngine
 import app.tavern.core.regex.RegexPlacement
 import app.tavern.core.tokenizer.Tokens
