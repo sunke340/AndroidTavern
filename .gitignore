@@ -15,3 +15,6 @@ local.properties
 
 # 本地保存的构建产物
 dist/
+
+# 本地测试资产（导入用的聊天 / 世界书样例，按需现生成，不进库）
+artifacts/test-*
