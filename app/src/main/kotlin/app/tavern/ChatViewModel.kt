@@ -1730,6 +1730,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         name = existing?.name.orEmpty(),
                         baseUrl = existing?.baseUrl ?: ModelProfiles.FALLBACK_BASE_URL,
                         model = existing?.model ?: ModelProfiles.FALLBACK_MODEL,
+                        contextText = existing?.contextLength?.toString().orEmpty(),
                         apiKey = key,
                         headersText = existing?.headers
                             ?.let { headers -> ModelProfiles.formatHeaders(headers) }
@@ -1765,6 +1766,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 name = draft.name.trim(),
                 baseUrl = draft.baseUrl.trim(),
                 model = draft.model.trim(),
+                contextLength = draft.contextText.trim().toIntOrNull()?.takeIf { it > 0 },
                 headers = ModelProfiles.parseHeaders(draft.headersText),
                 isDefault = draft.isDefault || _state.value.profiles.isEmpty(),
             )
@@ -2337,6 +2339,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     presetPrompts = loaded?.prompts ?: PresetDefaults.PROMPTS,
                     presetForbidOverrides = loaded?.forbidOverrideIds ?: emptySet(),
                     presetSampling = loaded?.sampling,
+                    presetMaxContext = loaded?.maxContext,
                 )
             }
         }
@@ -2363,6 +2366,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 presetPrompts = loaded?.prompts ?: PresetDefaults.PROMPTS,
                 presetForbidOverrides = loaded?.forbidOverrideIds ?: emptySet(),
                 presetSampling = loaded?.sampling,
+                presetMaxContext = loaded?.maxContext,
             )
         }
     }
@@ -2625,6 +2629,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             scenario = card.scenario,
             history = history.map { WorldInfoMessage(it.role == ChatRole.User, it.content) },
             scanState = state,
+            // 预算按"这一轮真正可用的上下文"算（档案 > 预设 > 4095，再减最大回复）；
+            // 以前这里吃 core 的固定值 3795，大书卡几乎必然提前溢出。
+            maxContext = snapshot.effectivePromptBudgetTokens,
             tokenCounter = LorebookTokenCounter { text -> Tokens.countAsMessage(snapshot.config.model, text) },
         ),
     )

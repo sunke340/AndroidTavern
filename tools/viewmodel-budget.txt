@@ -7,8 +7,8 @@
 # B5-0（2026-11-28）之后有两个目标文件：状态类型搬去 ChatState.kt 了，
 # 只盯 ChatViewModel 的话，"搬到 State 文件里继续长"就能绕过门禁。
 
-app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3265 public_fun=122 state_update=148
-app/src/main/kotlin/app/tavern/ChatState.kt nonblank=469 public_fun=0 state_update=0
+app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3272 public_fun=122 state_update=148
+app/src/main/kotlin/app/tavern/ChatState.kt nonblank=483 public_fun=0 state_update=0
 
 # B5-4（2026-11-29）：GenState 分组（行 / 流式 / 揭示 / 提示 7 个字段），**B5 全组收尾**。
 #   从这一批起**基线重定**：3138 / 453。之后任何一批都应当往下压，不再有分组脚手架可加 ——
@@ -51,3 +51,8 @@ app/src/main/kotlin/app/tavern/ChatState.kt nonblank=469 public_fun=0 state_upda
 # B1（2026-11-28）：生效值解析规则 → core/preset/EffectiveConfig.kt（14 个 getter 的 `?:` 链）。
 #   B1 只让 VM 少 24 行（非空行 −13）——真正搬走的是规则与测试，别用行数衡量这一批的价值。
 # B5-0（2026-11-28）：UiState + 周边 8 个值类型 → ChatState.kt（−413 行 / 非空行 −392）。
+
+# R2 上下文长度（2026-11-30）：VM +7（`presetMaxContext` 两个加载点、scanWorldInfo 传预算、
+#   档案草稿读写 contextText/contextLength）、State +14（字段 + 两个生效值 getter + 两个 import）。
+#   这是"预算真的接对了地方"的成本，不是脚手架：世界书预算与（R8 的）历史裁剪都读
+#   `effectivePromptBudgetTokens`，集中在这里比散在 VM 各调用点好。

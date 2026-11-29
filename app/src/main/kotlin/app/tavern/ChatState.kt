@@ -8,6 +8,8 @@ import app.tavern.core.model.ModelProfiles
 import app.tavern.core.preset.EffectiveConfig
 import app.tavern.core.preset.GlobalDefaults
 import app.tavern.core.preset.PresetDefaults
+import app.tavern.core.preset.promptBudgetTokens
+import app.tavern.core.preset.resolveContextTokens
 import app.tavern.core.preset.PromptOrderEntry
 import app.tavern.core.preset.SamplingPreset
 import app.tavern.core.preset.SamplingTexts
@@ -80,6 +82,8 @@ data class ProfileDraft(
     val name: String = "",
     val baseUrl: String = ModelProfiles.FALLBACK_BASE_URL,
     val model: String = ModelProfiles.FALLBACK_MODEL,
+    /** 上下文长度（tokens）；空串 = 跟随预设/默认。只收数字，保存时再转 Int。 */
+    val contextText: String = "",
     val apiKey: String = "",
     /** 「一行一条 Name: value」的原始文本。 */
     val headersText: String = "",
@@ -332,6 +336,8 @@ data class UiState(
     val presetForbidOverrides: Set<String> = emptySet(),
     /** 选中的预设带来的 top_p / 两个 penalty（温度与 max_tokens 仍走采样页那两个输入框）。 */
     val presetSampling: SamplingPreset? = null,
+    /** 选中的预设里的上下文长度（`openai_max_context`）；null = 预设没写，用默认 4095。 */
+    val presetMaxContext: Int? = null,
     /** 正则脚本（导入自 ST 的脚本数组）。 */
     val regexScripts: List<RegexScript> = emptyList(),
     /**
@@ -477,6 +483,17 @@ data class UiState(
     val effectiveTopP: Double? get() = effective.topP
     val effectiveFrequencyPenalty: Double? get() = effective.frequencyPenalty
     val effectivePresencePenalty: Double? get() = effective.presencePenalty
+
+    /** 生效档案（档案层就是"全局"那一层）。 */
+    val effectiveProfile: ModelProfile? get() = profiles.firstOrNull { it.id == effectiveProfileId }
+
+    /** 这一轮真正可用的上下文长度：档案 > 预设 > 4095。 */
+    val effectiveContextTokens: Int
+        get() = resolveContextTokens(effectiveProfile?.contextLength, presetMaxContext)
+
+    /** 提示词可用的 token：上下文减最大回复。世界书预算与（将来的）历史裁剪都读它。 */
+    val effectivePromptBudgetTokens: Int
+        get() = promptBudgetTokens(effectiveContextTokens, effectiveMaxTokens)
 
     val effectiveRegexScripts: List<RegexScript>
         get() {

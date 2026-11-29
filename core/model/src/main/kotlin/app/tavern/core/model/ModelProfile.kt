@@ -15,6 +15,13 @@ public data class ModelProfile(
     public val name: String,
     public val baseUrl: String,
     public val model: String,
+    /**
+     * 这个档案的上下文长度（输入 + 输出合计）；null = 跟随所选预设的 `openai_max_context`。
+     *
+     * 为什么要按档案存：同一套预设可能配不同上下文窗口的模型（4k 的本地模型 / 128k 的云端），
+     * 世界书预算与历史裁剪都按它算。
+     */
+    public val contextLength: Int? = null,
     /** 额外请求头（中转站常用的 `X-Title`、`HTTP-Referer` 之类）。 */
     public val headers: Map<String, String> = emptyMap(),
     public val isDefault: Boolean = false,

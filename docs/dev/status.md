@@ -16,12 +16,12 @@
 |---|---|
 | 代码 | HEAD 见 `git log -1`；最近一次代码提交 `624b8b8`；回退点 `apk-m212` … **`apk-m244`**，本次 **`apk-m245`** |
 | 最新交付 | **B6-S3** 收尾（失败态「点一下重试」+ 首屏对账日志），已随 `apk-m245` 出包并**通过真机验收**；同轮还有文档清理 |
-| 在看的事 | **R1 快修已实施**（#1 收键盘 / #2 输入框字号 / #4 发送钮居中 / #11 正则 `{{user}}`），随 `apk-m246` 待真机四项；完整分批见 [plan-req-2026-11-30.md](../plan-req-2026-11-30.md) |
+| 在看的事 | **R1** 三项已验（#1 收键盘 / #2 输入框字号 / #11 正则 `{{user}}`）；#4 发送钮多行时漂移，已改成"收起态 CenterEnd / 展开态 BottomEnd"随下一包复验。**R2 上下文长度已实施**（预设 `openai_max_context` + 档案覆盖 + 世界书预算接线，DB v5）。完整分批见 [plan-req-2026-11-30.md](../plan-req-2026-11-30.md) |
 | 真机回执 | `apk-m239`（B5-2b 四条下钻）、`apk-m241`（B5-4 五条流式）、B6-S1（321 条会话里世界书只由第 1 条触发 → 读全量）、B6-S2（分页 + D4「上滑不跳」）、**B6-S3（`apk-m245`：正常分页不回归 + 对账日志不出现）** 都已通过。`apk-m240` 的五条没有逐条回执 |
 | CI | 铁律（含文档相对链接、UI 词表）/ 纯 JVM 单测 / debug APK 三 job |
 | 本机测试 | `tools/test-core.sh` **10 模块 187 条**（`data` 的 4 条本机无 SDK，SKIP，由 CI 跑） |
 | 尺寸棘轮 | `ChatViewModel.kt` 非空行 **3265** / `ChatState.kt` **469**（见 `tools/viewmodel-budget.txt`） |
-| 规模 | `app` 52 个 kt；`data` 23 个 kt；`core` 40 main + 42 test；`feature/` 仍是空目录；DB **v4** |
+| 规模 | `app` 52 个 kt；`data` 23 个 kt；`core` 41 main + 43 test；`feature/` 仍是空目录；DB **v5** |
 | 夹具 | `fixtures/expected/` **36 份** |
 | 工具链 | Kotlin 2.1.20 / AGP 8.7.3 / Compose BOM 2024.12.01（=1.7.6）/ minSdk 26 / targetSdk 35 |
 

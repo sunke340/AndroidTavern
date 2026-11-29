@@ -97,6 +97,19 @@ fun ProfileEditScreen(state: UiState, viewModel: ChatViewModel) {
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
+                value = draft.contextText,
+                onValueChange = { value ->
+                    // 只收数字：免得打出 "12k" 也显示保存成功、运行时又解析成 null
+                    if (value.all { it.isDigit() } && value.length <= 7) {
+                        viewModel.editProfileDraft { it.copy(contextText = value) }
+                    }
+                },
+                label = { Text("上下文长度（tokens；留空 = 跟随预设）") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
                 value = draft.apiKey,
                 onValueChange = { value -> viewModel.editProfileDraft { it.copy(apiKey = value) } },
                 label = { Text("API Key") },

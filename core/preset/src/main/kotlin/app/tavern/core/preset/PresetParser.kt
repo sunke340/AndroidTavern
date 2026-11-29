@@ -50,6 +50,7 @@ public object PresetParser {
             order = parseOrder(root["prompt_order"]),
             prompts = parsePrompts(root["prompts"]),
             forbidOverrideIds = parseForbidOverrides(root["prompts"]),
+            maxContext = root.int("openai_max_context"),
         )
     }
 

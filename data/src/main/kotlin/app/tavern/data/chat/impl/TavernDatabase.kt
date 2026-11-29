@@ -48,13 +48,18 @@ internal class TavernDatabase(context: Context) :
             )
             version = 4
         }
+        // v4 → v5：模型档案加「上下文长度」（R2，2026-11-30）。null = 跟随预设，旧档案全是 null。
+        if (version < 5) {
+            db.execSQL("ALTER TABLE $TABLE_PROFILES ADD COLUMN context_length INTEGER")
+            version = 5
+        }
         // 漏写迁移就炸出来，绝不用 DROP 了事
         if (version != newVersion) error("没有 $oldVersion → $newVersion 的迁移")
     }
 
     companion object {
         const val DATABASE_NAME = "tavern.db"
-        const val VERSION = 4
+        const val VERSION = 5
         const val TABLE_SESSIONS = "sessions"
         const val TABLE_MESSAGES = "messages"
         const val TABLE_PROFILES = "model_profiles"
@@ -96,6 +101,7 @@ internal class TavernDatabase(context: Context) :
             "base_url TEXT NOT NULL," +
             "model TEXT NOT NULL," +
             "reasoning_effort TEXT," +
+            "context_length INTEGER," +
             "headers TEXT NOT NULL DEFAULT ''," +
             "is_default INTEGER NOT NULL DEFAULT 0)"
     }

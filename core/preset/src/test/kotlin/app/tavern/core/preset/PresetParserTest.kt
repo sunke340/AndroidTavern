@@ -27,6 +27,7 @@ class PresetParserTest {
         assertEquals(1.0, preset.sampling.temperature)
         assertEquals(1.0, preset.sampling.topP)
         assertEquals(300, preset.sampling.maxTokens)
+        assertEquals(4095, preset.maxContext)
         assertEquals(0.0, preset.sampling.frequencyPenalty)
         assertEquals(0.0, preset.sampling.presencePenalty)
 

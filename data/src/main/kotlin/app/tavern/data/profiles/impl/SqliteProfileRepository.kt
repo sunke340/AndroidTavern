@@ -27,7 +27,7 @@ class SqliteProfileRepository(
     private val table = TavernDatabase.TABLE_PROFILES
 
     override fun list(): List<ModelProfile> {
-        val sql = "SELECT id, name, base_url, model, headers, is_default " +
+        val sql = "SELECT id, name, base_url, model, context_length, headers, is_default " +
             "FROM $table ORDER BY rowid"
         return helper.readableDatabase.rawQuery(sql, null).use { cursor ->
             buildList {
@@ -38,8 +38,9 @@ class SqliteProfileRepository(
                             name = cursor.getString(1),
                             baseUrl = cursor.getString(2),
                             model = cursor.getString(3),
-                            headers = ModelProfiles.parseHeaders(cursor.getString(4).orEmpty()),
-                            isDefault = cursor.getInt(5) != 0,
+                            contextLength = if (cursor.isNull(4)) null else cursor.getInt(4),
+                            headers = ModelProfiles.parseHeaders(cursor.getString(5).orEmpty()),
+                            isDefault = cursor.getInt(6) != 0,
                         ),
                     )
                 }
@@ -55,6 +56,7 @@ class SqliteProfileRepository(
             put("name", profile.name)
             put("base_url", profile.baseUrl)
             put("model", profile.model)
+            if (profile.contextLength != null) put("context_length", profile.contextLength) else putNull("context_length")
             put("headers", ModelProfiles.formatHeaders(profile.headers))
             put("is_default", if (profile.isDefault) 1 else 0)
         }

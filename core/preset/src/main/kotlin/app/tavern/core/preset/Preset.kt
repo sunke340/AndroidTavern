@@ -50,6 +50,11 @@ public data class Preset(
      */
     public val forbidOverrideIds: Set<String> = emptySet(),
     /**
+     * 预设里的上下文长度（原版 `openai_max_context`；输入 + 输出合计）。
+     * null = 这份预设没写，调用方用 [DEFAULT_CONTEXT_TOKENS]。
+     */
+    public val maxContext: Int? = null,
+    /**
      * 预设里**自带内容**的提示词，identifier → content。
      *
      * 只有 `main` / `nsfw` / `jailbreak` / `enhanceDefinitions` 这类"纯文本提示词"有内容；

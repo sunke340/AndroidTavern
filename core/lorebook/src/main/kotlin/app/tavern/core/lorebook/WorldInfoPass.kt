@@ -49,8 +49,10 @@ public class WorldInfoMessage(public val isUser: Boolean, public val text: Strin
 public class GlobalBook(public val name: String, public val enabled: Boolean)
 
 /**
- * 预算用的上下文长度：跟原版默认预设一致（与 Max tokens 无关的那部分）。
- * 原版从预设的 `openai_max_context` 来，我们暂不接那一项，先钉这个值。
+ * 不传 `maxContext` 时的兜底（测试/预览用）。
+ *
+ * App 侧现在会传 `UiState.effectivePromptBudgetTokens`（档案 > 预设 `openai_max_context` > 4095，
+ * 再减最大回复），见 `core/preset/ContextBudget.kt`。这个常量只留给直接调 core 的调用方。
  */
 public const val DEFAULT_MAX_CONTEXT: Int = 3795
 

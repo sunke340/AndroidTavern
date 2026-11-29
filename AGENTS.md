@@ -99,6 +99,7 @@ node tools/fixture/capture.mjs --out fixtures/expected/<ID>.json
 | 具体怎么跑 / 怎么发 / 怎么救 | [docs/dev/runbook.md](docs/dev/runbook.md) |
 | **接手卡（压缩上下文 / 换人时先读这个）** | [docs/handoff/2026-11-29-after-b6.md](docs/handoff/2026-11-29-after-b6.md)（**一次交接一份**，新的一律写 `docs/handoff/YYYY-MM-DD-<主题>.md`；内容：正在悬着的事、待验清单、出包循环） |
 | **当前状态与下一步** | [docs/dev/status.md](docs/dev/status.md)（**只写现状，每次整篇重写**；不是规则，别当硬性要求引用） |
+| **待决策清单**（长期任务里停下不做的条目；拍板后回填） | [docs/dev/pending-decisions.md](docs/dev/pending-decisions.md) |
 | 可复用资源盘点、目录分层（**2026-11-24 快照**，结论仍有效） | [docs/dev/structure-audit.md](docs/dev/structure-audit.md) |
 | **架构审计（2026-11-26 快照，只读）**：架构模式、职责边界、God Class/并发/技术债清单；**行数以代码为准** | [docs/dev/architecture-audit.md](docs/dev/architecture-audit.md) |
 | **第三方依赖与许可审计（2026-11-26 快照，只读）**：用了哪些库、许可义务、缺 LICENSE/NOTICE | [docs/dev/third-party-audit.md](docs/dev/third-party-audit.md) |
