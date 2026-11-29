@@ -453,9 +453,21 @@ Key 防抖时长不变。**单测**：不可得（依赖仓库）；只能真机
 | **B5-0** 状态类型搬出 | ✅ 完成，CI 绿 | `apk-m236` | 文件 **3,756 → 3,343（−413）**；非空行 3,499 → **3,107** | `UiState` + 8 个周边值类型 → `ChatState.kt`（新文件 431 行） |
 | **B5-1** `EditState` 分组 | ✅ 完成，CI 绿 | `apk-m237` | VM 不变（3,343）；`ChatState.kt` 420（+11 声明脚手架） | 字段：`profileDraft` / `cardEditOpen` / `presetEditName` / `presetPromptDetail`；25 处引用改成 `state.edit.*` / `it.edit.copy(...)` |
 | **B5-2a** `NavState` 第一刀 | ✅ 完成，CI 绿 | `apk-m238` | VM +5（3,348）、State +15（435）：`nav = it.nav.copy(...)` 包装 | 6 个字段：`screen` / `chatOpen` / `returnToSessionsOnClose` / `settingsPage` / `showCardPicker` / `galleryOpen` |
-| B5-2b `NavState` 第二刀 | ⬜ 未开始 | — | — | 下钻上下文：`detailCardId` / `detailTab` / `cardConfigPage` / `configPicker` / `sessionConfigOpen` / `worldBookView` / `worldBookEntry`（13 个字段里剩下的 7 个，引用最多） |
+| **B5-2b** `NavState` 第二刀 | ✅ 完成 | tag **`apk-m239`** | VM 非空行 **3112 持平**；State 435 → **426** | 7 个下钻上下文字段（`detailCardId` / `detailTab` / `cardConfigPage` / `configPicker` / `sessionConfigOpen` / `worldBookView` / `worldBookEntry`，77 处引用）；`UiState` 里只剩 `detail`（数据，不是导航） |
 | B5-3 / B5-4 | ⬜ 未开始 | — | — | Config / Gen |
 | B6 分页 | ⬜ 未开始（需先设计） | — | — | — |
+
+**B5-2b 的两点（记录在案）**：
+
+1. **VM 非空行为什么没涨**：第二刀的 7 个字段引用 77 处，其中 15 处是 `_state.value.detailCardId ?: return`
+   这种只读判断（改了不动行数），真正涨行的是多字段 `copy` 的 `nav = it.nav.copy(...)` 包装。
+   把这些包装抵平的，是世界书那三处原本 5 层缩进的 `it.copy(nav = it.nav.copy(worldBookEntry = WorldBookEntryDetail(...)))`
+   —— 改成"先算局部变量、再一次性写"后各少 2~3 行，`onWorldBookQuery` 与 `openWorldBook` 同理。
+   这不是为了凑数字：五层缩进本来就不该写。
+2. **删掉了 5 段无主 KDoc**：B5-2a 把字段搬进 `NavState` 时，`UiState` 里留下了
+   `// ---- 界面结构（导航） ----`、`returnToSessionsOnClose` 的长注释、以及三条已经无处安放的字段注释
+   （设置二级页 / 选卡浮层 / 组件预览）。长注释的内容在 [pitfalls](dev/pitfalls.md)「转场快照」里已有，
+   State 因此从 435 降到 426；棘轮预算同步下调到 426（不是留余量）。
 
 **B5-0 的偏差（记录在案）**：原计划只搬 `UiState`（307 行），实际搬了 **9 个类型**（`UiState` +
 `ChatRow` / `Inflight` / `Collapse` / `Notice` / `ProfileDraft` / `WorldBookView` / `WorldBookEntryView` /

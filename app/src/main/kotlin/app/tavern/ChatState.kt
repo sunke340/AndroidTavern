@@ -151,23 +151,48 @@ data class Collapse(
 )
 
 /**
- * 导航状态：现在在哪一页、哪个浮层开着。
+ * 导航状态：现在在哪一页、哪个浮层开着（含详情页 → 二级页 → 全文页这条下钻上下文）。
  *
  * 为什么单独一组（B5-2，2026-11-28）：`Screen` 与其下钻上下文（详情页/设置二级页/选卡浮层/画廊）
- * 决定"看得见什么"，和聊天内容、配置值不是一类东西。本轮只做归属调整，字段名与默认值不动。
+ * 决定"看得见什么"，和聊天内容、配置值不是一类东西。只做归属调整，字段名与默认值不动。
  *
- * 说明：这一组按引用量分了两刀。这一刀是"顶层页面 + 浮层"；下钻上下文
- * （`detailCardId` / `detailTab` / `cardConfigPage` / `configPicker` / `sessionConfigOpen` /
- * `worldBookView` / `worldBookEntry`）仍在 `UiState` 上，等第二刀再搬。
+ * 分成两刀只是按引用量排队（B5-2a 顶层页面/浮层，B5-2b 下钻上下文），不是两类东西。
  */
 data class NavState(
     val screen: Screen = Screen.Sessions,
     val chatOpen: Boolean = false,
-    /** 从卡详情页新建会话时置 true：关聊天时连详情页一起退掉。 */
+    /**
+     * 从卡详情页新建会话时置 true：关聊天时连详情页一起退掉。
+     *
+     * 为什么不在开聊天那一刻就关掉详情页：转场期间退场页渲染的是"它还是当前页时"的状态快照，
+     * 数据一被清空，那 280ms 的退场页就成了空壳/别的页（2026-11-27 真机，详见 pitfalls「转场快照」）。
+     */
     val returnToSessionsOnClose: Boolean = false,
     val settingsPage: SettingsPage? = null,
     val showCardPicker: Boolean = false,
     val galleryOpen: Boolean = false,
+    /** 非 null 时显示角色详情页（覆盖在三栏之上，返回键先退它）。 */
+    val detailCardId: String? = null,
+    /**
+     * 详情页停在哪个标签。存在这里而不是页面局部：进聊天/进配置二级页时详情页会被
+     * 移出组合树，局部 `remember` 会归零（"从会话进来、返回停在简介"就是这么来的）。
+     */
+    val detailTab: DetailTab = DetailTab.Description,
+    /** 角色卡配置的二级页（作用域：当前详情页那张卡）。 */
+    val cardConfigPage: CardConfigPage? = null,
+    /** 会话配置二级页（从聊天页 ⋮ 进）。 */
+    val sessionConfigOpen: Boolean = false,
+    /**
+     * 三级配置的"选一项"页（模型 / 世界书 / 正则 / 预设）。
+     *
+     * 以前这些都做成底部抽屉（用户 2026-11-25：应该像设置页那样**跳二级页面**）。
+     * 卡片里带作用域：会话级从「会话配置」进，角色卡级从详情页「配置」进。
+     */
+    val configPicker: ConfigPickerTarget? = null,
+    /** 非 null 时显示某本全局书的条目列表。 */
+    val worldBookView: WorldBookView? = null,
+    /** 世界书条目全文页；非空 = 目的地是那一页。 */
+    val worldBookEntry: WorldBookEntryDetail? = null,
 )
 
 /**
@@ -219,29 +244,8 @@ data class UiState(
     val requestPreview: String = "",
     val showRequest: Boolean = false,
     val importing: Boolean = false,
-    // ---- 界面结构（导航） ----
-    /**
-     * 这一次聊天是"从卡详情页新建会话"进来的：关掉它时**直接落回会话栏**。
-     *
-     * 为什么不在开聊天那一刻就把详情页关掉（2026-11-27 真机）：页面栈转场期间，退场页渲染的是
-     * "它还是当前页时"的状态快照，而快照每帧跟着当前页写 —— 详情页的数据一被清空，
-     * 那 280ms 的退场页就成了空壳/别的页，观感是"翻页动画还没跑，背后的详情页已经变成会话页"。
-     * 所以改成：进聊天时什么都不动，**关聊天时**再连详情页一起退掉。
-     */
-    /** 设置里的二级页面；null = 一级列表。 */
-    /** 新建会话前先选卡：true 时显示角色卡选择弹层。 */
-    /** 组件预览页（**只在 debug 包里能进**，入口在 设置 → 关于）。 */
-    /** 角色卡配置的二级页（作用域：当前详情页那张卡）。 */
-    val cardConfigPage: CardConfigPage? = null,
-    /** 非 null 时显示角色详情页（覆盖在三栏之上，返回键先退它）。 */
-    val detailCardId: String? = null,
-    /** 详情页的完整卡信息；打开详情后异步填上。 */
+    /** 详情页的完整卡信息；打开详情后异步填上（开没开着看 [NavState.detailCardId]）。 */
     val detail: CardDetail? = null,
-    /**
-     * 详情页停在哪个标签。存在这里而不是页面局部：进聊天/进配置二级页时详情页会被
-     * 移出组合树，局部 `remember` 会归零（"从会话进来、返回停在简介"就是这么来的）。
-     */
-    val detailTab: DetailTab = DetailTab.Description,
     /** 当前会话所属卡的样式覆盖；null = 跟随全局。 */
     val cardMessageStyle: MessageStyle? = null,
     /** 当前这张卡里被关掉的内嵌世界书条目（按条目 uid）。 */
@@ -274,10 +278,6 @@ data class UiState(
      * 内置规则是"默认正则"：只影响显示，关掉就等于没这条规则（原文照出）。
      */
     val builtinRegexDisabled: Set<String> = emptySet(),
-    /** 非 null 时显示某本全局书的条目列表。 */
-    val worldBookView: WorldBookView? = null,
-    /** 世界书条目全文页；非空 = 目的地是那一页。 */
-    val worldBookEntry: WorldBookEntryDetail? = null,
     // ---- 采样参数（文本框保留原始输入，避免输入半截被强转） ----
     val temperatureText: String = "1.0",
     val maxTokensText: String = "0",
@@ -312,15 +312,6 @@ data class UiState(
     val edit: EditState = EditState(),
     /** 导航状态（当前在哪一页 / 哪个浮层开着）：见 [NavState]。 */
     val nav: NavState = NavState(),
-    /** 会话配置二级页（从聊天页 ⋮ 进）。 */
-    val sessionConfigOpen: Boolean = false,
-    /**
-     * 三级配置的"选一项"页（模型 / 世界书 / 正则 / 预设）。
-     *
-     * 以前这些都做成底部抽屉（用户 2026-11-25：应该像设置页那样**跳二级页面**）。
-     * 卡片里带作用域：会话级从「会话配置」进，角色卡级从详情页「配置」进。
-     */
-    val configPicker: ConfigPickerTarget? = null,
     /** 当前这张卡的全部开场白（第一条是 first_mes，其后是备选）。换开场白只读它。 */
     val greetings: List<String> = emptyList(),
     /**

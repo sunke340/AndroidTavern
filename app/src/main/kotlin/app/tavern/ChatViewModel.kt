@@ -330,10 +330,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun openDetail(cardId: String) {
         _state.update {
             it.copy(
-                detailCardId = cardId,
+                nav = it.nav.copy(
+                    detailCardId = cardId,
+                    // 换一张卡才回到第一个标签；同一张卡（比如从二级页返回）保持原标签
+                    detailTab = if (it.nav.detailCardId == cardId) it.nav.detailTab else DetailTab.Description,
+                ),
                 detail = null,
-                // 换一张卡才回到第一个标签；同一张卡（比如从二级页返回）保持原标签
-                detailTab = if (it.detailCardId == cardId) it.detailTab else DetailTab.Description,
             )
         }
         viewModelScope.launch {
@@ -348,16 +350,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** 详情页切标签。 */
-    fun selectDetailTab(tab: DetailTab) = _state.update { it.copy(detailTab = tab) }
+    fun selectDetailTab(tab: DetailTab) = _state.update { it.copy(nav = it.nav.copy(detailTab = tab)) }
 
     fun closeDetail() {
         _state.update {
             it.copy(
-                detailCardId = null,
+                nav = it.nav.copy(detailCardId = null, cardConfigPage = null, configPicker = null),
                 detail = null,
-                cardConfigPage = null,
                 edit = it.edit.copy(cardEditOpen = false),
-                configPicker = null,
             )
         }
     }
@@ -398,10 +398,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         _state.update { current ->
-            if (current.detailCardId == cardId) current.copy(detail = detail) else current
+            if (current.nav.detailCardId == cardId) current.copy(detail = detail) else current
         }
         // 原始 JSON 跟着"当前打开的详情"走（卡编辑的底本，见 [detailRaw]）
-        if (_state.value.detailCardId == cardId) {
+        if (_state.value.nav.detailCardId == cardId) {
             detailRaw = card
             detailRawId = cardId
         }
@@ -576,10 +576,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     cards = cards,
                     sessions = sessions,
-                    detailCardId = null,
                     sessionId = if (currentGone) null else it.sessionId,
                     rows = if (currentGone) emptyList() else it.rows,
-                    nav = it.nav.copy(chatOpen = if (currentGone) false else it.nav.chatOpen),
+                    nav = it.nav.copy(
+                        chatOpen = if (currentGone) false else it.nav.chatOpen,
+                        detailCardId = null,
+                    ),
                 )
             }
             AppLog.i("card", "删除卡 id=$cardId 连带会话=$removedSessions file=$deletedFile")
@@ -1007,7 +1009,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 卡级默认开场白（详情页「设为默认」）：以后用这张卡新开的会话从这一条开始。 */
     fun useCardGreeting(index: Int) {
-        val cardId = _state.value.detailCardId ?: return
+        val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(greetingIndex = index) }
             _state.update { it.copy(cardOverride = it.cardOverride.copy(greetingIndex = index)) }
@@ -1059,7 +1061,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun useCardSampling(field: SamplingField, text: String) {
-        val cardId = _state.value.detailCardId ?: return
+        val cardId = _state.value.nav.detailCardId ?: return
         val next = _state.value.cardOverride.withSampling(field, text)
         viewModelScope.launch {
             persistCardConfig(cardId) {
@@ -1115,7 +1117,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearCardSampling() {
-        val cardId = _state.value.detailCardId ?: return
+        val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) {
                 it.copy(
@@ -1269,7 +1271,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * 否则用户改完回聊天页，看到的还是旧模型。
      */
     fun useCardProfile(profileId: String?) {
-        val cardId = _state.value.detailCardId ?: return
+        val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(profileId = profileId) }
             _state.update { it.copy(cardOverride = it.cardOverride.copy(profileId = profileId)) }
@@ -1283,7 +1285,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 卡级思考强度：null = 跟随全局档案。 */
     fun useCardReasoning(effort: String?) {
-        val cardId = _state.value.detailCardId ?: return
+        val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(reasoningEffort = effort) }
             _state.update { it.copy(cardOverride = it.cardOverride.copy(reasoningEffort = effort)) }
@@ -1292,7 +1294,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun useCardPreset(name: String?) {
-        val cardId = _state.value.detailCardId ?: return
+        val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(presetName = name) }
             _state.update { it.copy(cardOverride = it.cardOverride.copy(presetName = name)) }
@@ -1385,7 +1387,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 卡级人设：null = 跟随全局默认。 */
     fun useCardPersona(id: String?) {
-        val cardId = _state.value.detailCardId ?: return
+        val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(personaId = id) }
             _state.update { it.copy(cardOverride = it.cardOverride.copy(personaId = id)) }
@@ -1394,7 +1396,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun useCardWorldBooks(names: Set<String>?) {
-        val cardId = _state.value.detailCardId ?: return
+        val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(worldBookNames = names) }
             _state.update { it.copy(cardOverride = it.cardOverride.copy(worldBookNames = names)) }
@@ -1404,7 +1406,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 卡级：用户脚本集合 + 内置开关一起写（批量菜单用）。 */
     fun useCardRegexAndBuiltin(ids: Set<String>?, builtin: Set<String>?) {
-        val cardId = _state.value.detailCardId ?: return
+        val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(regexIds = ids, builtinDisabled = builtin) }
             _state.update {
@@ -1416,7 +1418,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 卡级：内置正则的开关（null = 跟随全局）。 */
     fun useCardBuiltin(disabled: Set<String>?) {
-        val cardId = _state.value.detailCardId ?: return
+        val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(builtinDisabled = disabled) }
             _state.update { it.copy(cardOverride = it.cardOverride.copy(builtinDisabled = disabled)) }
@@ -1425,7 +1427,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun useCardRegex(ids: Set<String>?) {
-        val cardId = _state.value.detailCardId ?: return
+        val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(regexIds = ids) }
             _state.update { it.copy(cardOverride = it.cardOverride.copy(regexIds = ids)) }
@@ -1489,12 +1491,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun onInputChange(value: String) = _state.update { it.copy(input = value) }
     fun showScreen(screen: Screen) = _state.update { it.copy(nav = it.nav.copy(screen = screen)) }
 
-    fun openCardConfigPage(page: CardConfigPage) = _state.update { it.copy(cardConfigPage = page) }
+    fun openCardConfigPage(page: CardConfigPage) =
+        _state.update { it.copy(nav = it.nav.copy(cardConfigPage = page)) }
 
     // ---- 卡编辑（写回 PNG）--------------------------------------------------
 
     fun openCardEditor() {
-        if (_state.value.detailCardId == null) return
+        if (_state.value.nav.detailCardId == null) return
         _state.update { it.copy(edit = it.edit.copy(cardEditOpen = true)) }
         AppLog.i("card", "打开卡编辑")
     }
@@ -1520,7 +1523,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         /** true = 以这张卡的图新建一张卡（原卡不动）；false = 覆盖原卡（先备份）。 */
         asNew: Boolean = false,
     ) {
-        val cardId = _state.value.detailCardId ?: return
+        val cardId = _state.value.nav.detailCardId ?: return
         val trimmed = name.trim()
         if (trimmed.isEmpty()) {
             notify("名字不能为空")
@@ -1601,7 +1604,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun closeCardConfigPage() = _state.update { it.copy(cardConfigPage = null) }
+    fun closeCardConfigPage() = _state.update { it.copy(nav = it.nav.copy(cardConfigPage = null)) }
 
     fun openCardPicker() = _state.update { it.copy(nav = it.nav.copy(showCardPicker = true)) }
 
@@ -1618,7 +1621,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openSettingsPage(page: SettingsPage) = _state.update {
-        it.copy(nav = it.nav.copy(settingsPage = page), worldBookView = null)
+        it.copy(nav = it.nav.copy(settingsPage = page, worldBookView = null))
     }
 
     fun closeSettingsPage() = _state.update { it.copy(nav = it.nav.copy(settingsPage = null)) }
@@ -1768,13 +1771,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     returnToSessionsOnClose = false,
                     // 从详情页「新建会话」进来的这一次：连详情页一起退掉，落回会话栏
                     screen = if (backToSessions) Screen.Sessions else it.nav.screen,
+                    sessionConfigOpen = false,
+                    configPicker = null,
+                    // 放在**这一刻**做，是因为退场页读的是快照 —— 提前清会把它渲染成空壳。
+                    detailCardId = if (backToSessions) null else it.nav.detailCardId,
+                    cardConfigPage = if (backToSessions) null else it.nav.cardConfigPage,
                 ),
-                sessionConfigOpen = false,
-                configPicker = null,
-                // 放在**这一刻**做，是因为退场页读的是快照 —— 提前清会把它渲染成空壳。
-                detailCardId = if (backToSessions) null else it.detailCardId,
                 detail = if (backToSessions) null else it.detail,
-                cardConfigPage = if (backToSessions) null else it.cardConfigPage,
             )
         }
         currentRound?.let { AppLog.i("chat", "离开聊天页：流仍在跑 round=${it.roundId} session=${it.sessionId.take(8)}") }
@@ -1786,21 +1789,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             notify("还没有会话")
             return
         }
-        _state.update { it.copy(sessionConfigOpen = true) }
+        _state.update { it.copy(nav = it.nav.copy(sessionConfigOpen = true)) }
         AppLog.i("config", "开会话配置")
     }
 
     fun closeSessionConfig() = _state.update {
-        it.copy(sessionConfigOpen = false, configPicker = null)
+        it.copy(nav = it.nav.copy(sessionConfigOpen = false, configPicker = null))
     }
 
     /** 打开"选一项"页（模型 / 世界书 / 正则 / 预设）：像设置页那样整页选，不再用底部抽屉。 */
     fun openConfigPicker(scope: ConfigScope, kind: ConfigKind) {
-        _state.update { it.copy(configPicker = ConfigPickerTarget(scope, kind)) }
+        _state.update { it.copy(nav = it.nav.copy(configPicker = ConfigPickerTarget(scope, kind))) }
         AppLog.i("config", "打开配置页 ${scope.name}/${kind.name}")
     }
 
-    fun closeConfigPicker() = _state.update { it.copy(configPicker = null) }
+    fun closeConfigPicker() = _state.update { it.copy(nav = it.nav.copy(configPicker = null)) }
 
     fun toggleRequest() = _state.update { it.copy(showRequest = !it.showRequest) }
 
@@ -1900,7 +1903,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 卡级气泡字号：null = 跟随上级。 */
     fun useCardBubbleFontSize(size: Float?) {
-        val cardId = _state.value.detailCardId ?: return
+        val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(bubbleFontSize = size) }
             _state.update { it.copy(cardOverride = it.cardOverride.copy(bubbleFontSize = size)) }
@@ -2019,7 +2022,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 点进一本书：先切到条目页（空列表 + 读取中），再异步填条目。 */
     fun openWorldBook(name: String) {
-        _state.update { it.copy(worldBookView = WorldBookView(name = name, entries = emptyList())) }
+        val view = WorldBookView(name = name, entries = emptyList())
+        _state.update { it.copy(nav = it.nav.copy(worldBookView = view)) }
         viewModelScope.launch { loadWorldBook(name) }
     }
 
@@ -2059,7 +2063,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             book to view
         }
         if (loaded == null) {
-            _state.update { it.copy(status = "这本书读不出来了：$name", worldBookView = null) }
+            _state.update { it.copy(status = "这本书读不出来了：$name", nav = it.nav.copy(worldBookView = null)) }
         } else {
             val (book, view) = loaded
             // 缓存解析结果：条目页搜索（正文命中）与"看全文"都从这里取，不重复读文件
@@ -2067,7 +2071,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             openBookName = name
             openBookEntries = view.entries
             // 读的过程中用户可能已经返回了，别把页面又推回来
-            _state.update { if (it.worldBookView?.name == name) it.copy(worldBookView = view) else it }
+            _state.update {
+                if (it.nav.worldBookView?.name == name) it.copy(nav = it.nav.copy(worldBookView = view)) else it
+            }
             AppLog.i("wi", "开书 $name 落地 +${SystemClock.elapsedRealtime() - started}ms")
         }
     }
@@ -2078,8 +2084,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * 正文不在 UiState 里，所以不能纯 UI 侧过滤 —— 这里拿 `openBook` 的原文比对。
      */
     fun onWorldBookQuery(query: String) {
-        val view = _state.value.worldBookView ?: return
-        _state.update { it.copy(worldBookView = view.copy(query = query, entries = filteredWorldBookEntries(query))) }
+        val view = _state.value.nav.worldBookView ?: return
+        val next = view.copy(query = query, entries = filteredWorldBookEntries(query))
+        _state.update { it.copy(nav = it.nav.copy(worldBookView = next)) }
     }
 
     private fun filteredWorldBookEntries(query: String): List<WorldBookEntryView> {
@@ -2096,20 +2103,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 打开全局世界书的某一条全文。 */
     fun openWorldBookEntry(uid: Int) {
-        val view = _state.value.worldBookView ?: return
+        val view = _state.value.nav.worldBookView ?: return
         val full = openBook?.entries?.firstOrNull { it.uid == uid } ?: return
         val row = openBookEntries.firstOrNull { it.uid == uid } ?: return
-        _state.update {
-            it.copy(
-                worldBookEntry = WorldBookEntryDetail(
-                    title = row.title,
-                    keys = full.keys,
-                    content = full.content,
-                    enabled = row.enabled,
-                    source = "书：${view.name}",
-                ),
-            )
-        }
+        val entry = WorldBookEntryDetail(
+            title = row.title,
+            keys = full.keys,
+            content = full.content,
+            enabled = row.enabled,
+            source = "书：${view.name}",
+        )
+        _state.update { it.copy(nav = it.nav.copy(worldBookEntry = entry)) }
         AppLog.i("wi", "看条目全文 ${view.name}#$uid（${full.content.length} 字）")
     }
 
@@ -2122,27 +2126,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             entry.uid in detail.offUids -> false
             else -> entry.enabled
         }
-        _state.update {
-            it.copy(
-                worldBookEntry = WorldBookEntryDetail(
-                    title = entry.keys.takeIf { it.isNotEmpty() }?.joinToString(" / ")
-                        ?: "条目 ${entry.uid}",
-                    keys = entry.keys,
-                    content = entry.content,
-                    enabled = enabled,
-                    source = "卡内嵌书：${detail.name}",
-                ),
-            )
-        }
+        val full = WorldBookEntryDetail(
+            title = entry.keys.takeIf { it.isNotEmpty() }?.joinToString(" / ") ?: "条目 ${entry.uid}",
+            keys = entry.keys,
+            content = entry.content,
+            enabled = enabled,
+            source = "卡内嵌书：${detail.name}",
+        )
+        _state.update { it.copy(nav = it.nav.copy(worldBookEntry = full)) }
         AppLog.i("wi", "看卡内嵌书条目 ${detail.name}#$uid（${entry.content.length} 字）")
     }
 
     fun closeWorldBookEntry() {
-        _state.update { it.copy(worldBookEntry = null) }
+        _state.update { it.copy(nav = it.nav.copy(worldBookEntry = null)) }
     }
 
     fun closeWorldBook() {
-        _state.update { it.copy(worldBookView = null) }
+        _state.update { it.copy(nav = it.nav.copy(worldBookView = null)) }
         openBook = null
         openBookName = null
         openBookEntries = emptyList()
@@ -2155,7 +2155,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun setWorldBookEntryEnabled(name: String, uid: Int, enabled: Boolean) {
         viewModelScope.launch {
-            val fileOff = _state.value.worldBookView
+            val fileOff = _state.value.nav.worldBookView
                 ?.takeIf { it.name == name }
                 ?.entries
                 ?.firstOrNull { it.uid == uid }

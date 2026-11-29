@@ -232,21 +232,21 @@ fun MainScreen(viewModel: ChatViewModel = viewModel()) {
             color = MaterialTheme.colorScheme.background,
         ) {
             // 先取到局部变量：state 是委托属性，属性访问不能智能转换
-            val detailId = state.detailCardId
-            val cardConfig = state.cardConfigPage
+            val detailId = state.nav.detailCardId
+            val cardConfig = state.nav.cardConfigPage
             val settingsPage = state.nav.settingsPage
-            val worldBook = state.worldBookView
+            val worldBook = state.nav.worldBookView
             val editingProfile = state.edit.profileDraft != null
             val presetEdit = state.edit.presetEditName
-            val configPicker = state.configPicker
+            val configPicker = state.nav.configPicker
 
             val destination: Destination = when {
                 // 条目全文叠在最上面（从书条目页或卡配置页进）：返回各自落回原来的页
-                state.worldBookEntry != null -> Destination.WorldBookEntry
+                state.nav.worldBookEntry != null -> Destination.WorldBookEntry
                 // 选一项的页面叠在最上面：返回落回各自的父页（会话配置 / 角色详情）
                 configPicker != null -> Destination.ConfigPicker(configPicker)
                 // 会话配置叠在聊天页之上：返回落回聊天（chatOpen 保持 true）
-                state.sessionConfigOpen -> Destination.SessionConfig
+                state.nav.sessionConfigOpen -> Destination.SessionConfig
                 state.nav.chatOpen -> Destination.Chat
                 detailId != null && state.edit.cardEditOpen -> Destination.CardEdit(detailId)
                 detailId != null && cardConfig != null -> Destination.CardConfig(detailId, cardConfig)

@@ -8,7 +8,7 @@
 # 只盯 ChatViewModel 的话，"搬到 State 文件里继续长"就能绕过门禁。
 
 app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3112 public_fun=121 state_update=146
-app/src/main/kotlin/app/tavern/ChatState.kt nonblank=435 public_fun=0 state_update=0
+app/src/main/kotlin/app/tavern/ChatState.kt nonblank=426 public_fun=0 state_update=0
 
 # ---- 已移出到其它文件的量（防止用"搬文件"刷指标）----
 # B5-1（2026-11-28）：EditState 分组。**分组本身会有 10 行左右的声明脚手架**
@@ -17,6 +17,11 @@ app/src/main/kotlin/app/tavern/ChatState.kt nonblank=435 public_fun=0 state_upda
 # B5-2a（2026-11-28）：NavState 第一刀（screen / chatOpen / returnToSessionsOnClose /
 #   settingsPage / showCardPicker / galleryOpen）。两个文件各涨：VM +5（每个多参数 copy 多一层
 #   `nav = it.nav.copy(...)` 包装）、State +15（data class + 字段 + 注释）。同样是脚手架，不是回归。
+# B5-2b（2026-11-28）：NavState 第二刀（detailCardId / detailTab / cardConfigPage / configPicker /
+#   sessionConfigOpen / worldBookView / worldBookEntry）。VM 非空行**恰好持平 3112**：多出来的
+#   `nav = it.nav.copy(...)` 包装层，靠顺带把世界书那几处五层缩进改成"先算局部变量、再一次性写"
+#   抵平了 —— 这批既有脚手架也有真收益，别只看数字。State 435 → 426：搬字段花掉的声明脚手架
+#   少于删掉的孤儿注释（B5-2a 搬走字段时留下的 5 段无主 KDoc，已一并清掉）。
 # B2（2026-11-28）：世界书激活 → core/lorebook/WorldInfoPass.kt。
 # B1（2026-11-28）：生效值解析规则 → core/preset/EffectiveConfig.kt（14 个 getter 的 `?:` 链）。
 #   B1 只让 VM 少 24 行（非空行 −13）——真正搬走的是规则与测试，别用行数衡量这一批的价值。

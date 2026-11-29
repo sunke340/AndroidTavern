@@ -38,8 +38,8 @@ fun CardConfigPageScreen(
     /** 条目列表的滚动位置由上层持有：点进「条目全文」再返回时不能回到顶部（M16）。 */
     bookListState: LazyListState = rememberLazyListState(),
 ) {
-    val page = state.cardConfigPage ?: return
-    val cardId = state.detailCardId ?: return
+    val page = state.nav.cardConfigPage ?: return
+    val cardId = state.nav.detailCardId ?: return
     val detail = state.detail
 
     // 三页都和全局世界书条目页同一套：页头半透明、内容从它底下滑过（用户 2026-11-25 第 7 条：

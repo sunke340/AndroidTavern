@@ -34,7 +34,7 @@ fun WorldBookEntriesScreen(
     viewModel: ChatViewModel,
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
 ) {
-    val book = state.worldBookView
+    val book = state.nav.worldBookView
 
     GlassDetailScaffold(
         title = book?.name ?: "世界书",

@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
  */
 @Composable
 fun WorldBookEntryScreen(state: UiState, viewModel: ChatViewModel) {
-    val entry = state.worldBookEntry ?: return
+    val entry = state.nav.worldBookEntry ?: return
 
     GlassDetailScaffold(
         title = entry.title,

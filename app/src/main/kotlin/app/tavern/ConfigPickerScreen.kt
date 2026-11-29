@@ -40,7 +40,7 @@ import app.tavern.core.regex.BuiltinRegex
  */
 @Composable
 fun ConfigPickerScreen(state: UiState, viewModel: ChatViewModel) {
-    val target = state.configPicker ?: return
+    val target = state.nav.configPicker ?: return
     val glass = state.visualEffects.effective() == VisualEffects.Glass
 
     // 作用域是"值"，不是说明文案：这一页改的是会话还是这张卡。

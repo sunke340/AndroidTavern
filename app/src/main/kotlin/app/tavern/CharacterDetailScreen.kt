@@ -80,7 +80,7 @@ import app.tavern.data.chat.ChatSession
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CharacterDetailScreen(state: UiState, viewModel: ChatViewModel) {
-    val cardId = state.detailCardId ?: return
+    val cardId = state.nav.detailCardId ?: return
     // 系统「移除动画」：四标签之间只做淡化，不做横向位移
     val reduceMotion = rememberReduceMotion()
     val detail = state.detail
@@ -89,7 +89,7 @@ fun CharacterDetailScreen(state: UiState, viewModel: ChatViewModel) {
 
     // 标签页存在 UiState 里：进聊天/进配置二级页时详情页会被移出组合树，
     // 局部 remember 会归零 —— 表现就是"从会话 tab 进去，返回却停在简介"（用户 2026-11-24 报）。
-    val tabIndex = DetailTab.entries.indexOf(state.detailTab).coerceAtLeast(0)
+    val tabIndex = DetailTab.entries.indexOf(state.nav.detailTab).coerceAtLeast(0)
     var confirmDeleteCard by remember { mutableStateOf(false) }
     // 动作单 / 确认框交给页面骨架渲染。控制器**由本页创建**再传进骨架：这一层在骨架之前，
     // 直接读 CompositionLocal 会拿到没有宿主的默认实例（2026-11-25 真机：配置行点不开、
