@@ -236,6 +236,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             _state.update {
                 it.copy(
+                    gen = it.gen.copy(revealSpeed = RevealSpeed.fromName(saved.revealSpeed)),
                     config = it.config.copy(
                         baseUrl = active?.baseUrl ?: saved.baseUrl,
                         apiKey = activeKey.ifBlank { saved.apiKey },
@@ -252,7 +253,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     // 免得"预读"和"正式读"哪天不一致。
                     messageStyle = runCatching { MessageStyle.valueOf(saved.messageStyle) }
                         .getOrDefault(MessageStyle.Card),
-                    revealSpeed = RevealSpeed.fromName(saved.revealSpeed),
                     personas = saved.personas,
                     personaDefaultId = saved.personaDefaultId,
                     themePreset = runCatching { ThemePreset.valueOf(saved.themePreset) }
@@ -575,10 +575,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             _state.update {
                 it.copy(
+                    gen = it.gen.copy(rows = if (currentGone) emptyList() else it.gen.rows),
                     cards = cards,
                     sessions = sessions,
                     sessionId = if (currentGone) null else it.sessionId,
-                    rows = if (currentGone) emptyList() else it.rows,
                     nav = it.nav.copy(
                         chatOpen = if (currentGone) false else it.nav.chatOpen,
                         detailCardId = null,
@@ -684,9 +684,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 _state.update {
                     it.copy(
+                        gen = it.gen.copy(rows = emptyList(), inflight = null),
                         sessionId = null,
-                        rows = emptyList(),
-                        inflight = null,
                         nav = it.nav.copy(chatOpen = false),
                     )
                 }
@@ -787,22 +786,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         _state.update {
             it.copy(
+                gen = it.gen.copy(
+                    rows = stored.map { message ->
+                        ChatRow(
+                            uiKey = "m" + message.id,
+                            role = if (message.isUser) ChatRole.User else ChatRole.Assistant,
+                            content = message.content,
+                            dbId = message.id,
+                        )
+                    },
+                    // 生成中状态按**归属**算：切回还在跑的那条会话时别把"生成中"清掉
+                    // （以前一律清掉 → 用户能再发一条，旧流永远停不掉）
+                    inflight = if (currentRound?.sessionId == id) it.gen.inflight else null,
+                    lastSwipes = swipes,
+                    lastSwipeId = swipeId,
+                ),
                 // 三级继承里属于"这个会话"的那两层：会话级覆盖 + 它的卡的覆盖
                 config = it.config.copy(sessionOverride = sessionConfig, cardOverride = cardConfig),
                 sessionId = id,
                 cardId = session.cardId,
                 cardName = loadedCard?.name?.ifBlank { session.cardName } ?: session.cardName,
-                rows = stored.map { message ->
-                    ChatRow(
-                        uiKey = "m" + message.id,
-                        role = if (message.isUser) ChatRole.User else ChatRole.Assistant,
-                        content = message.content,
-                        dbId = message.id,
-                    )
-                },
-                // 生成中状态按**归属**算：切回还在跑的那条会话时别把"生成中"清掉
-                // （以前一律清掉 → 用户能再发一条，旧流永远停不掉）
-                inflight = if (currentRound?.sessionId == id) it.inflight else null,
                 nav = it.nav.copy(
                     chatOpen = navigate,
                     // 每次开会话都重写这个标记：只有"从详情页新建"这一次是 true，其余一律清掉，
@@ -813,13 +816,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 bookDisabled = bookOverride.off,
                 bookForced = bookOverride.forcedOn,
                 greetings = loadedCard?.let { greetingsOf(it) }.orEmpty(),
-                lastSwipes = swipes,
-                lastSwipeId = swipeId,
                 status = buildString {
                     append("会话：${session.title}｜${stored.size} 条")
                     if (loadedCard == null) append("｜这张卡已不在，只能看，不能聊")
-                },
-            )
+                })
         }
         // 连接参数跟着会话走：会话指定 → 卡指定 → 默认档案
         applySessionProfileOverride(sessionConfig.profileId ?: cardConfig.profileId)
@@ -877,7 +877,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val stored = chatRepository.messages(sessionId)
-                    val swipes = snapshot.lastSwipes
+                    val swipes = snapshot.gen.lastSwipes
                     val lastId = stored.lastOrNull()?.id
                     val messages = stored.map { row ->
                         when {
@@ -885,7 +885,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             row.id == lastId && swipes.size > 1 -> ChatFileMessage.assistantWithSwipes(
                                 name = cardName,
                                 swipes = swipes,
-                                swipeId = snapshot.lastSwipeId,
+                                swipeId = snapshot.gen.lastSwipeId,
                                 sendDate = row.sendDate,
                             )
 
@@ -975,7 +975,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val sessionId = _state.value.sessionId ?: return
         val snapshot = _state.value
         val target = snapshot.greetings.getOrNull(index) ?: return
-        if (snapshot.rows.any { it.role == ChatRole.User }) {
+        if (snapshot.gen.rows.any { it.role == ChatRole.User }) {
             notify("这条会话已经聊过了：换开场白只能开新会话")
             return
         }
@@ -987,10 +987,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { current ->
                     if (current.sessionId != sessionId) current
                     else current.copy(
-                        // 第一条换掉正文，key / dbId 不动（K1：行身份不因正文变化而变）
-                        rows = current.rows.mapIndexed { i, r ->
-                            if (i == 0) r.copy(content = target) else r
-                        },
+                        gen = current.gen.copy(
+                            // 第一条换掉正文，key / dbId 不动（K1：行身份不因正文变化而变）
+                            rows = current.gen.rows.mapIndexed { i, r ->
+                                if (i == 0) r.copy(content = target) else r
+                            },
+                        ),
                     )
                 }
             } else if (stored.isEmpty()) {
@@ -1000,8 +1002,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { current ->
                     if (current.sessionId != sessionId) current
                     else current.copy(
-                        rows = listOf(
-                            ChatRow("m" + saved.id, ChatRole.Assistant, target, saved.id),
+                        gen = current.gen.copy(
+                            rows = listOf(ChatRow("m" + saved.id, ChatRole.Assistant, target, saved.id)),
                         ),
                     )
                 }
@@ -1767,11 +1769,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun notify(text: String) {
         noticeSeq += 1
-        _state.update { it.copy(notice = Notice(noticeSeq, text)) }
+        _state.update { it.copy(gen = it.gen.copy(notice = Notice(noticeSeq, text))) }
     }
 
     fun consumeNotice(id: Long) {
-        _state.update { if (it.notice?.id == id) it.copy(notice = null) else it }
+        _state.update { if (it.gen.notice?.id == id) it.copy(gen = it.gen.copy(notice = null)) else it }
     }
 
     fun closeChat() {
@@ -1938,7 +1940,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * 所以这里只写状态、不重启任何循环（重启会重置计时基准，表现是一帧抖动）。
      */
     fun onRevealSpeedChange(speed: RevealSpeed) {
-        _state.update { it.copy(revealSpeed = speed) }
+        _state.update { it.copy(gen = it.gen.copy(revealSpeed = speed)) }
         AppLog.i("chat", "揭示节奏换档=${speed.name}(${speed.cps}cp/s)")
         viewModelScope.launch {
             withContext(Dispatchers.IO) { settingsRepository.saveRevealSpeed(speed.name) }
@@ -2025,12 +2027,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             result.onSuccess { ref ->
                 AppLog.i("worldinfo", "导入世界书 ${ref.name}（${ref.entryCount} 条）")
                 _state.update {
-                    it.copy(notice = Notice(System.nanoTime(), "已导入「${ref.name}」（${ref.entryCount} 条），默认停用"))
+                    it.copy(gen = it.gen.copy(notice = Notice(System.nanoTime(), "已导入「${ref.name}」（${ref.entryCount} 条），默认停用")))
                 }
                 refreshWorldBooks()
             }.onFailure { error ->
                 AppLog.w("worldinfo", "导入世界书失败：${error.message}")
-                _state.update { it.copy(notice = Notice(System.nanoTime(), "导入失败：${error.message}")) }
+                _state.update { it.copy(gen = it.gen.copy(notice = Notice(System.nanoTime(), "导入失败：${error.message}"))) }
             }
         }
     }
@@ -2215,7 +2217,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } ?: return@launch
             AppLog.i("worldinfo", "批量开关 $name mode=$mode")
-            _state.update { it.copy(notice = Notice(System.nanoTime(), result)) }
+            _state.update { it.copy(gen = it.gen.copy(notice = Notice(System.nanoTime(), result))) }
             loadWorldBook(name)
             refreshWorldBooks()
         }
@@ -2308,13 +2310,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 AppLog.i("preset", "导入预设 ${ref.name}（${ref.promptCount} 段，关 ${ref.disabledCount}）")
                 withContext(Dispatchers.IO) { presetRepository.setActive(ref.name) }
                 _state.update {
-                    it.copy(notice = Notice(System.nanoTime(), "已导入「${ref.name}」并选中"))
+                    it.copy(gen = it.gen.copy(notice = Notice(System.nanoTime(), "已导入「${ref.name}」并选中")))
                 }
                 refreshPresets()
                 applySamplingOf(ref.name)
             }.onFailure { error ->
                 AppLog.w("preset", "导入预设失败：${error.message}")
-                _state.update { it.copy(notice = Notice(System.nanoTime(), "导入失败：${error.message}")) }
+                _state.update { it.copy(gen = it.gen.copy(notice = Notice(System.nanoTime(), "导入失败：${error.message}"))) }
             }
         }
     }
@@ -2411,7 +2413,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val name = snapshot.activePreset
         if (name == null) {
             // 内置默认预设：也不许改顺序（没有文件可对；要改就先导入一份）
-            _state.update { it.copy(notice = Notice(System.nanoTime(), "内置默认预设不能改顺序，先导入一份预设")) }
+            _state.update { it.copy(gen = it.gen.copy(notice = Notice(System.nanoTime(), "内置默认预设不能改顺序，先导入一份预设"))) }
             refreshPresets()
             return
         }
@@ -2439,10 +2441,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             result.onSuccess { count ->
-                _state.update { it.copy(notice = Notice(System.nanoTime(), "已导入正则脚本，共 $count 条")) }
+                _state.update { it.copy(gen = it.gen.copy(notice = Notice(System.nanoTime(), "已导入正则脚本，共 $count 条"))) }
                 refreshRegexScripts()
             }.onFailure { error ->
-                _state.update { it.copy(notice = Notice(System.nanoTime(), "导入失败：${error.message}")) }
+                _state.update { it.copy(gen = it.gen.copy(notice = Notice(System.nanoTime(), "导入失败：${error.message}"))) }
             }
         }
     }
@@ -2576,7 +2578,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // 用户消息行与"生成中"必须在**同一次状态更新**里出现：拆成两次会让列表多一次插入，
         // 反排列表的 atBottom 就会多翻一次（发送时"历史闪一下"的来源之一）。
         beginCompletion(
-            rows = snapshot.rows + ChatRow(newUiKey("u"), ChatRole.User, text),
+            rows = snapshot.gen.rows + ChatRow(newUiKey("u"), ChatRole.User, text),
             userText = text,
         )
     }
@@ -2647,18 +2649,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // 但再快也得先有反馈，否则长会话里点发送像没反应
         _state.update {
             it.copy(
-                // 继续现在也落新气泡：旧气泡留在原地，续写从下面长出来（用户 2026-11-26）。
-                // 重新生成**不从这里删行**（P3：就地改写，那一行一直在 rows 里）。
-                rows = rows,
-                inflight = Inflight(
-                    roundId = round.roundId,
-                    sessionId = sessionId,
-                    uiKey = round.replyUiKey,
-                    targetDbId = round.targetDbId,
-                    text = "",
+                gen = it.gen.copy(
+                    // 继续现在也落新气泡：旧气泡留在原地，续写从下面长出来（用户 2026-11-26）。
+                    // 重新生成**不从这里删行**（P3：就地改写，那一行一直在 rows 里）。
+                    rows = rows,
+                    inflight = Inflight(
+                        roundId = round.roundId,
+                        sessionId = sessionId,
+                        uiKey = round.replyUiKey,
+                        targetDbId = round.targetDbId,
+                        text = "",
+                    ),
+                    // 重新生成：这一行先平滑收缩（正文按住不放，见 [Collapse] 与 r2 §13.1）
+                    collapse = if (collapsing) Collapse(round.roundId, round.replyUiKey) else null,
                 ),
-                // 重新生成：这一行先平滑收缩（正文按住不放，见 [Collapse] 与 r2 §13.1）
-                collapse = if (collapsing) Collapse(round.roundId, round.replyUiKey) else null,
                 input = "",
                 status = "准备请求…",
                 requestPreview = "",
@@ -2675,9 +2679,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { st ->
                     // 已经收尾了（0 字停止 / 失败）：窗口留给收尾那一支放行（C4）；
                     // 攒下的半截就地丢掉 —— 用户眼里一直是占位，没有"新正文"要保全。
-                    val live = st.inflight ?: return@update st
+                    val live = st.gen.inflight ?: return@update st
                     if (live.roundId != round.roundId) st
-                    else st.copy(collapse = null, inflight = live.copy(text = buffer.toString()))
+                    else st.copy(gen = st.gen.copy(collapse = null, inflight = live.copy(text = buffer.toString())))
                 }
             }
         }
@@ -2706,8 +2710,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     abandonRound(round)
                     _state.update {
                         it.copy(
-                            rows = it.rows.dropLast(1),
-                            inflight = null,
+                            gen = it.gen.copy(rows = it.gen.rows.dropLast(1), inflight = null),
                             input = snapshot.input,
                             status = "写库失败：这条消息没有发出去",
                         )
@@ -2717,14 +2720,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 // 记进这一轮：生成失败时按它撤销（**只删这一条**，绝不碰更早的消息）。
                 round.userRowDbId = userMessageId
                 // 行身份不变（K1），只把 dbId 补上 —— 界面这一帧也不重排（同一个 key、同一个节点）。
-                val userInputKey = _state.value.rows.lastOrNull()?.uiKey
+                val userInputKey = _state.value.gen.rows.lastOrNull()?.uiKey
                 _state.update { st ->
                     if (st.sessionId != sessionId) st
-                    else st.copy(
-                        rows = st.rows.map { row ->
+                    else st.copy(gen = st.gen.copy(rows = st.gen.rows.map { row ->
                             if (row.uiKey == userInputKey) row.copy(dbId = userMessageId) else row
-                        },
-                    )
+                        }))
                 }
                 refreshSessions()
             }
@@ -2859,13 +2860,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             buffer.append(event.text)
                             // 收缩窗口里**只攒不推**（r2 §13.1 C2）：布局正被动画改，
                             // 这时候推正文会把收缩打断。
-                            if (_state.value.collapse?.roundId == round.roundId) return@collect
+                            if (_state.value.gen.collapse?.roundId == round.roundId) return@collect
                             _state.update { st ->
                                 // 收尾已经清掉了这一轮：迟到的 token **不许**把气泡又点亮
                                 if (st.activeRoundId != round.roundId) st
-                                else st.copy(
-                                    inflight = st.inflight?.copy(text = buffer.toString()),
-                                )
+                                else st.copy(gen = st.gen.copy(inflight = st.gen.inflight?.copy(text = buffer.toString())))
                             }
                         }
 
@@ -2973,7 +2972,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val effects = round.planEffects(facts, plan, result, status)
                 // 收缩窗口还开着（0 字停止 / 失败时正文是**涨回**来的）：留着它，等收尾落地
                 // 之后再关一整个动画时长 —— 让"缩下去"和"涨回来"走同一条动画（C4）。
-                openCollapse = now.collapse
+                openCollapse = now.gen.collapse
                     ?.takeIf { it.roundId == round.roundId && it.uiKey == round.replyUiKey }
                 // 窗口**已经关了**（收缩 380ms 早就走完，界面停在"重新生成中"占位上）时点停止：
                 // 旧正文一样要"长回来"，否则就是"缩得平滑、涨得瞬跳"。这里补开一个涨回窗口
@@ -2994,7 +2993,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     // 换会话之后不许给别人的会话开窗口
                     if (growBack != null && st.sessionId == round.sessionId) {
-                        next.copy(collapse = growBack)
+                        next.copy(gen = next.gen.copy(collapse = growBack))
                     } else {
                         next
                     }
@@ -3016,7 +3015,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { st ->
                 if (st.activeRoundId != round.roundId) st
                 else st.copy(
-                    inflight = null,
+                    gen = st.gen.copy(inflight = null),
                     status = "保存失败：${error.message ?: error::class.simpleName}",
                 )
             }
@@ -3070,7 +3069,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private fun releaseCollapse(window: Collapse) {
         viewModelScope.launch {
             delay(Motion.Collapse.toLong())
-            _state.update { st -> if (st.collapse == window) st.copy(collapse = null) else st }
+            _state.update { st -> if (st.gen.collapse == window) st.copy(gen = st.gen.copy(collapse = null)) else st }
         }
     }
 
@@ -3089,28 +3088,34 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // 新回复定稿：**沿用这一轮的 uiKey** —— 流式那条与定稿这条是同一个 LazyColumn item
             //（不删、不建、不重播淡入、不重排长文本）。
             is RowAction.Append -> next = next.copy(
-                rows = next.rows + ChatRow(replyUiKey, ChatRole.Assistant, action.content, savedDbId),
-                lastSwipes = action.swipes,
-                lastSwipeId = action.swipeId,
+                gen = next.gen.copy(
+                    rows = next.gen.rows + ChatRow(replyUiKey, ChatRole.Assistant, action.content, savedDbId),
+                    lastSwipes = action.swipes,
+                    lastSwipeId = action.swipeId,
+                ),
             )
 
             // 就地改写（重新生成）：**同一个 uiKey 那一行**换正文。不新增行、不换 key ——
             // 这也是"开场闪"消失的原因：列表自始至终是同一个条目。
             is RowAction.Rewrite -> next = next.copy(
-                rows = next.rows.map { row ->
-                    if (row.uiKey == replyUiKey) row.copy(content = action.content) else row
-                },
-                lastSwipes = action.swipes,
-                lastSwipeId = action.swipeId,
+                gen = next.gen.copy(
+                    rows = next.gen.rows.map { row ->
+                        if (row.uiKey == replyUiKey) row.copy(content = action.content) else row
+                    },
+                    lastSwipes = action.swipes,
+                    lastSwipeId = action.swipeId,
+                ),
             )
 
             is RowAction.RemoveUserRow -> next = next.copy(
-                // 按 dbId 精确移除这一轮刚写的那条用户消息（不碰更早的任何一行）
-                rows = next.rows.filterNot { it.dbId == action.dbId },
+                gen = next.gen.copy(
+                    // 按 dbId 精确移除这一轮刚写的那条用户消息（不碰更早的任何一行）
+                    rows = next.gen.rows.filterNot { it.dbId == action.dbId },
+                ),
             )
         }
         effects.restoreInput?.let { input -> next = next.copy(input = input) }
-        if (effects.clearInflight) next = next.copy(inflight = null)
+        if (effects.clearInflight) next = next.copy(gen = next.gen.copy(inflight = null))
         effects.status?.let { kind ->
             next = next.copy(
                 status = when (kind) {
@@ -3149,7 +3154,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun regenerateLast() {
         val snapshot = _state.value
         if (snapshot.isStreaming) return
-        val last = snapshot.rows.lastOrNull()
+        val last = snapshot.gen.rows.lastOrNull()
         if (last == null || last.role != ChatRole.Assistant) {
             notify("最后一条不是角色的回复，没得重新生成")
             return
@@ -3165,8 +3170,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             // swipe 备选只对"当前显示的那条"有效：被打断 / 换过一条之后可能已经过期，
             // 拿它当底本会把上一条的旧文本写到这一条上（2026-11-26 真机：打断后重新生成没有 2/2）
-            val base = snapshot.lastSwipes.takeIf {
-                it.isNotEmpty() && it.getOrNull(snapshot.lastSwipeId) == last.content
+            val base = snapshot.gen.lastSwipes.takeIf {
+                it.isNotEmpty() && it.getOrNull(snapshot.gen.lastSwipeId) == last.content
             } ?: listOf(last.content)
             withContext(Dispatchers.IO) { chatRepository.setSwipes(rowId, base) }
             AppLog.i(
@@ -3177,7 +3182,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // 也不再动 `lastSwipes`（版本表）—— 那一行没离开界面，删它反而会让空白期里
             // "上一条助手消息"顶上来显示别人的版本（v163 那一类 bug 的根源）。
             beginCompletion(
-                rows = snapshot.rows,
+                rows = snapshot.gen.rows,
                 userText = null,
                 replace = last,
                 baseSwipes = base,
@@ -3202,7 +3207,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun continueLast() {
         val snapshot = _state.value
         if (snapshot.isStreaming) return
-        val last = snapshot.rows.lastOrNull()
+        val last = snapshot.gen.rows.lastOrNull()
         if (last == null || last.role != ChatRole.Assistant) {
             notify("最后一条不是角色的回复，没法继续")
             return
@@ -3216,10 +3221,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // 原版 ST 是把 `mes +=` 拼回同一条；这条差异记在 compat-matrix 的 P0-6。
         AppLog.i(
             "chat",
-            "继续：历史 ${snapshot.rows.size} 条（末尾带 continue 提示），落新气泡 row=${last.dbId}",
+            "继续：历史 ${snapshot.gen.rows.size} 条（末尾带 continue 提示），落新气泡 row=${last.dbId}",
         )
         beginCompletion(
-            rows = snapshot.rows,
+            rows = snapshot.gen.rows,
             userText = null,
             continuation = true,
         )
@@ -3234,9 +3239,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val snapshot = _state.value
         val sessionId = snapshot.sessionId ?: return
         if (snapshot.isStreaming) return
-        val text = snapshot.lastSwipes.getOrNull(index) ?: return
-        if (index == snapshot.lastSwipeId) return
-        val lastRow = snapshot.rows.lastOrNull() ?: return
+        val text = snapshot.gen.lastSwipes.getOrNull(index) ?: return
+        if (index == snapshot.gen.lastSwipeId) return
+        val lastRow = snapshot.gen.rows.lastOrNull() ?: return
         viewModelScope.launch {
             lastRow.dbId?.let { id ->
                 withContext(Dispatchers.IO) { chatRepository.updateMessage(id, text) }
@@ -3244,14 +3249,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { current ->
                 if (current.sessionId != sessionId) current
                 else current.copy(
-                    // 只换这一行的正文：key 与 dbId 不动（K1），其余行原样
-                    rows = current.rows.map { row ->
-                        if (row.uiKey == lastRow.uiKey) row.copy(content = text) else row
-                    },
-                    lastSwipeId = index,
+                    gen = current.gen.copy(
+                        // 只换这一行的正文：key 与 dbId 不动（K1），其余行原样
+                        rows = current.gen.rows.map { row ->
+                            if (row.uiKey == lastRow.uiKey) row.copy(content = text) else row
+                        },
+                        lastSwipeId = index,
+                    ),
                 )
             }
-            AppLog.i("chat", "swipe 切到 ${index + 1}/${snapshot.lastSwipes.size}")
+            AppLog.i("chat", "swipe 切到 ${index + 1}/${snapshot.gen.lastSwipes.size}")
         }
     }
 
@@ -3268,8 +3275,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             notify("正在生成，等它写完再删")
             return
         }
-        val target = snapshot.rows.firstOrNull { it.uiKey == uiKey } ?: return
-        val wasLast = snapshot.rows.lastOrNull()?.uiKey == uiKey
+        val target = snapshot.gen.rows.firstOrNull { it.uiKey == uiKey } ?: return
+        val wasLast = snapshot.gen.rows.lastOrNull()?.uiKey == uiKey
         viewModelScope.launch {
             target.dbId?.let { id ->
                 withContext(Dispatchers.IO) { chatRepository.deleteMessage(id) }
@@ -3277,10 +3284,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { current ->
                 if (current.sessionId != sessionId) current
                 else current.copy(
-                    rows = current.rows.filterNot { it.uiKey == uiKey },
-                    // 删掉最后一条 = swipe 备选也一起没了（库里是 ON DELETE CASCADE）
-                    lastSwipes = if (wasLast) emptyList() else current.lastSwipes,
-                    lastSwipeId = if (wasLast) 0 else current.lastSwipeId,
+                    gen = current.gen.copy(
+                        rows = current.gen.rows.filterNot { it.uiKey == uiKey },
+                        // 删掉最后一条 = swipe 备选也一起没了（库里是 ON DELETE CASCADE）
+                        lastSwipes = if (wasLast) emptyList() else current.gen.lastSwipes,
+                        lastSwipeId = if (wasLast) 0 else current.gen.lastSwipeId,
+                    ),
                 )
             }
             refreshSessions()
@@ -3298,9 +3307,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun rewindToMessage(uiKey: String) {
         val snapshot = _state.value
         val sessionId = snapshot.sessionId ?: return
-        val index = snapshot.rows.indexOfFirst { it.uiKey == uiKey }
+        val index = snapshot.gen.rows.indexOfFirst { it.uiKey == uiKey }
         if (index < 0) return
-        val target = snapshot.rows[index]
+        val target = snapshot.gen.rows[index]
         // 先把"点了哪一个"记下来：真机上这类操作看不出到底走了哪条分支
         AppLog.i("chat", "撤回请求 index=$index key=$uiKey role=${target.role} streaming=${snapshot.isStreaming}")
         if (snapshot.isStreaming) {
@@ -3314,7 +3323,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             // 删的是"这条用户消息 + 它之后的所有消息"（**双方都算**：角色回复一起撤）。
             // 按 dbId 逐条删，不再靠"UI 下标 == 库行号"。
-            val removed = snapshot.rows.drop(index)
+            val removed = snapshot.gen.rows.drop(index)
             var failed = 0
             withContext(Dispatchers.IO) {
                 removed.asReversed().forEach { row ->
@@ -3328,11 +3337,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { current ->
                 if (current.sessionId != sessionId) current
                 else current.copy(
-                    rows = if (done) current.rows.take(index) else current.rows,
+                    gen = current.gen.copy(
+                        rows = if (done) current.gen.rows.take(index) else current.gen.rows,
+                        // 被删掉的那批里可能有最后一条助手消息，它的 swipe 备选也跟着没了
+                        lastSwipes = if (done) emptyList() else current.gen.lastSwipes,
+                        lastSwipeId = if (done) 0 else current.gen.lastSwipeId,
+                    ),
                     input = if (done) target.content else current.input,
-                    // 被删掉的那批里可能有最后一条助手消息，它的 swipe 备选也跟着没了
-                    lastSwipes = if (done) emptyList() else current.lastSwipes,
-                    lastSwipeId = if (done) 0 else current.lastSwipeId,
                     // 列表削短后要回到最底部（用户 2026-11-25：撤回后停在半空）
                     scrollToBottomSignal = if (done) current.scrollToBottomSignal + 1
                     else current.scrollToBottomSignal,
@@ -3342,7 +3353,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             if (done) {
                 AppLog.i(
                     "chat",
-                    "撤回 index=$index：删 ${removed.size} 条（我方的这条 + 之后双方全部），剩 ${snapshot.rows.size - removed.size} 条",
+                    "撤回 index=$index：删 ${removed.size} 条（我方的这条 + 之后双方全部），剩 ${snapshot.gen.rows.size - removed.size} 条",
                 )
                 notify("已撤回 ${removed.size} 条消息，正文回到输入框")
             } else {

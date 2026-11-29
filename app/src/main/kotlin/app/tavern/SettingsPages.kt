@@ -377,12 +377,12 @@ private fun AppearancePage(state: UiState, viewModel: ChatViewModel) {
     SectionLabel("打印节奏")
     SegmentedRow(
         options = RevealSpeed.entries,
-        selected = state.revealSpeed,
+        selected = state.gen.revealSpeed,
         label = { it.label },
         onSelect = viewModel::onRevealSpeedChange,
     )
     Text(
-        state.revealSpeed.summary,
+        state.gen.revealSpeed.summary,
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

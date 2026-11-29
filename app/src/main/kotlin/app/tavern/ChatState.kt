@@ -113,7 +113,7 @@ data class ChatRow(
 /**
  * 正在生成的那一轮（**至多一个**）。
  *
- * 它不进 [UiState.rows]：占位/流式/定稿都是"rows + 它"合成出来的，
+ * 它不进 [GenState.rows]：占位/流式/定稿都是"rows + 它"合成出来的，
  * 所以生成中的内容永远不会被误当成"已保存的消息"（也不进提示词、不进导出）。
  */
 data class Inflight(
@@ -128,7 +128,7 @@ data class Inflight(
     val uiKey: String,
     /** 非 null = 就地改写这一行（重新生成）。 */
     val targetDbId: Long?,
-    /** 已收到的正文（空 = 还没吐字）。收缩窗口里它一直是空的（见 [UiState.collapse]）。 */
+    /** 已收到的正文（空 = 还没吐字）。收缩窗口里它一直是空的（见 [GenState.collapse]）。 */
     val text: String,
 )
 
@@ -238,14 +238,38 @@ data class ConfigState(
     val cardOverride: ConfigOverride = ConfigOverride(),
 )
 
-data class UiState(
-    val input: String = "",
+/**
+ * 生成 / 显示这一条时间线时用的状态：消息行、正在跑的那一轮、揭示节奏与一次性提示。
+ *
+ * 为什么单独一组（B5-4，2026-11-29）：这一组是**唯一会被"每个 token"改写的那一块**
+ * （`rows` / `inflight` / `collapse` 在流式期间每帧都可能变），和会话列表、配置、导航
+ * 的生命周期完全不同；混在一起时最容易被"顺手改一下别的字段"带坏。
+ * 只做归属调整：字段名、默认值、语义一律不动。
+ *
+ * 不在这里的：`status`（状态栏文案）、`scrollToBottomSignal`（滚动信号）、
+ * `requestPreview` / `showRequest`（请求预览）—— 它们是界面反馈，不是这一轮生成的状态。
+ */
+data class GenState(
     /** 已提交的消息行（时间线，旧→新）。生成中的那一轮**不在里面**。 */
     val rows: List<ChatRow> = emptyList(),
     /** 正在生成的那一轮；null = 没在生成。 */
     val inflight: Inflight? = null,
     /** 重新生成的收缩窗口；非 null = 那一行还挂着 `animateContentSize`（见 [Collapse]）。 */
     val collapse: Collapse? = null,
+    /**
+     * 最后一条助手消息的 swipe 备选（对齐原版 `swipes[]`：**当前显示的那条也在里面**）。
+     * 只有最后一条能翻 —— 原版 `isMessageSwipeable` 也是这么判的。
+     */
+    val lastSwipes: List<String> = emptyList(),
+    /** 当前显示的是 `lastSwipes` 里的哪一条。 */
+    val lastSwipeId: Int = 0,
+    /** 流式回复的揭示节奏（码点/秒）。只影响显示，见 `docs/plan-reveal-pacing.md`。 */
+    val revealSpeed: RevealSpeed = RevealSpeed.Default,
+    val notice: Notice? = null,
+)
+
+data class UiState(
+    val input: String = "",
     val status: String = "",
     val cards: List<CardRef> = emptyList(),
     /** 卡列表是否读完过一次（同 [sessionsLoaded]：没读完不能显示"还没有卡"）。 */
@@ -301,8 +325,6 @@ data class UiState(
      */
     val builtinRegexDisabled: Set<String> = emptySet(),
     val messageStyle: MessageStyle = MessageStyle.Card,
-    /** 流式回复的揭示节奏（码点/秒）。只影响显示，见 `docs/plan-reveal-pacing.md`。 */
-    val revealSpeed: RevealSpeed = RevealSpeed.Default,
     /** 人设列表（需求批 F）。[effectivePersona] 决定 `{{user}}` 与 `personaDescription` 那一段。 */
     val personas: List<Persona> = emptyList(),
     /** 全局默认人设；null = 没有默认，`{{user}}` 退回 "User"。 */
@@ -319,6 +341,8 @@ data class UiState(
     val profiles: List<ModelProfile> = emptyList(),
     /** 当前生效的档案 id；null = 一条都没有（老版本首次启动的瞬间）。 */
     val activeProfileId: String? = null,
+    /** 消息行 / 流式 / 揭示 / 提示：见 [GenState]。 */
+    val gen: GenState = GenState(),
     /** 连接参数 / 采样 / 三级覆盖：见 [ConfigState]。 */
     val config: ConfigState = ConfigState(),
     /** 编辑中的临时状态（草稿 / 哪个编辑器开着）：见 [EditState]。 */
@@ -328,33 +352,25 @@ data class UiState(
     /** 当前这张卡的全部开场白（第一条是 first_mes，其后是备选）。换开场白只读它。 */
     val greetings: List<String> = emptyList(),
     /**
-     * 最后一条助手消息的 swipe 备选（对齐原版 `swipes[]`：**当前显示的那条也在里面**）。
-     * 只有最后一条能翻 —— 原版 `isMessageSwipeable` 也是这么判的。
-     */
-    val lastSwipes: List<String> = emptyList(),
-    /** 当前显示的是 `lastSwipes` 里的哪一条。 */
-    val lastSwipeId: Int = 0,
-    /**
      * 让聊天列表"跳回最底部"的一次性信号（每次 +1）。
      *
      * 撤回会把列表削短：如果用户当时正翻着旧消息，视口停在中段、下面留一片空白。
      * 视图层收到新信号就 `scrollToItem(0)`（反排列表的 0 就是最底部）。
      */
     val scrollToBottomSignal: Long = 0,
-    val notice: Notice? = null,
 ) {
 
     /** 已提交的正文（提示词、导出、开场白判据都读它）。生成中的那一轮不在里面。 */
     val transcript: List<ChatMessage>
-        get() = rows.map { ChatMessage(it.role, it.content) }
+        get() = gen.rows.map { ChatMessage(it.role, it.content) }
 
     /** 有在跑的生成轮次。 */
     val isStreaming: Boolean
-        get() = inflight != null
+        get() = gen.inflight != null
 
     /** 屏幕上正在长的正文（没有生成时为空串）。 */
     val streamingText: String
-        get() = inflight?.text.orEmpty()
+        get() = gen.inflight?.text.orEmpty()
 
     /**
      * 这一轮生成的轮次号；没有在跑时为 null。
@@ -363,7 +379,7 @@ data class UiState(
      * 切了会话或开了新一轮，**旧轮不许碰新轮的界面**（见 `core/generation` 的纪律 3）。
      */
     val activeRoundId: Long?
-        get() = inflight?.roundId
+        get() = gen.inflight?.roundId
     /** 聊天页实际用的样式：卡级覆盖优先，否则全局。 */
     val effectiveMessageStyle: MessageStyle
         get() = cardMessageStyle ?: messageStyle

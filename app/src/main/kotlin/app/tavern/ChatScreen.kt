@@ -220,7 +220,7 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
     // `m{dbId}`（库里读出来的）一律算老行。用集合比会判错 —— LazyColumn 的新条目可能在回底
     // 滚动之后那一帧才真正组合出来，那时集合里已经有它了，动画整个不播（用户 2026-11-26 问的
     // "是参数没生效吗"就是这个）。水位在进场时记一次，所以离场重建也不会让老行重新入场。
-    val bornFloor = remember { state.rows.maxOfOrNull { bornSeq(it.uiKey) } ?: -1L }
+    val bornFloor = remember { state.gen.rows.maxOfOrNull { bornSeq(it.uiKey) } ?: -1L }
     // 已经播过入场的行（`uiKey`）。**行会被 LazyColumn 回收**：滚出视口即销毁，滚回来重新组合，
     // `remember` 里的 `Animatable` 于是回到初始值。只按"出厂序号 vs 进页水位"判断的话，
     // 这一行永远算"新行"→ 每次滚回视口都重播一遍入场（用户 2026-11-26 报的
@@ -239,7 +239,7 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
     // 反排列表的 index 0 就是"最新一条"（视觉最底部），所以 scrollToItem(0) 即可。
     val scrollToBottomSignal = state.scrollToBottomSignal
     LaunchedEffect(scrollToBottomSignal) {
-        if (scrollToBottomSignal > 0 && state.rows.isNotEmpty()) {
+        if (scrollToBottomSignal > 0 && state.gen.rows.isNotEmpty()) {
             // 用 animate 而不是瞬间跳：撤掉一大段后，滑回底部能看清"现在剩到哪"
             listState.animateScrollToItem(0)
             AppLog.i("scroll", "回到列表底部 signal=$scrollToBottomSignal")
@@ -266,11 +266,11 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
     // 关键：两行**都在发送那一帧就进列表**，占位行只是把入场动画延后 [PendingAppearDelayMs]
     // （槽位高度是 0 = 看不见）。不要"晚一点再把占位行插进去" —— 插入会让稳定 key 重新锚定，
     // 那一刻整列会跳一下（用户 2026-11-26："占位出现前整个列表会往下缩一下"）。
-    val sentNewUserRow = state.inflight != null && state.rows.lastOrNull()?.role == ChatRole.User
+    val sentNewUserRow = state.gen.inflight != null && state.gen.rows.lastOrNull()?.role == ChatRole.User
 
-    LaunchedEffect(state.rows.size, state.inflight?.roundId) {
-        val mine = state.rows.lastOrNull()?.role == ChatRole.User
-        val roundStarted = state.inflight != null
+    LaunchedEffect(state.gen.rows.size, state.gen.inflight?.roundId) {
+        val mine = state.gen.rows.lastOrNull()?.role == ChatRole.User
+        val roundStarted = state.gen.inflight != null
         if (!mine && !roundStarted && !atBottom) return@LaunchedEffect
         val near = listState.firstVisibleItemIndex <= 2 &&
             listState.firstVisibleItemScrollOffset == 0
@@ -312,9 +312,9 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
     /** 打印中的正文来源：生成中是 `inflight.text`，收尾后是该行的 `row.content`。 */
     fun revealSource(): String {
         val key = revealKey ?: return ""
-        val inf = latest.value.inflight
+        val inf = latest.value.gen.inflight
         if (inf != null && inf.uiKey == key) return inf.text
-        return latest.value.rows.firstOrNull { it.uiKey == key }?.content.orEmpty()
+        return latest.value.gen.rows.firstOrNull { it.uiKey == key }?.content.orEmpty()
     }
 
     /** 清除游标 = 视觉上立刻补满。正文从来就是全文，这里只是不再截前缀。 */
@@ -380,16 +380,16 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
     // 2026-11-27 真机改：中途回来**仍然建游标**，只是从"当前已收到的长度"接着打。
     // 之前是直接不建 —— 屏幕上是全貌（对的），但之后新来的字走桥接老路径，变成实时打印
     // （用户报"退出聊天页重进会变成实时打印"）。现在：已有的不重打，新来的按档位打。
-    val revealPreexistingRound = remember { state.inflight?.roundId }
-    LaunchedEffect(state.inflight?.uiKey, state.inflight?.roundId) {
-        val inf = state.inflight ?: return@LaunchedEffect
+    val revealPreexistingRound = remember { state.gen.inflight?.roundId }
+    LaunchedEffect(state.gen.inflight?.uiKey, state.gen.inflight?.roundId) {
+        val inf = state.gen.inflight ?: return@LaunchedEffect
         clearReveal("换轮")
         val resuming = inf.roundId == revealPreexistingRound
-        if (reduceMotion || state.revealSpeed == RevealSpeed.Off) return@LaunchedEffect
+        if (reduceMotion || state.gen.revealSpeed == RevealSpeed.Off) return@LaunchedEffect
         // 重新生成（targetDbId 非空）：那一行**早就在** rows 里，基线 = 它的旧正文。
         // 新消息没有行 → baseline = null（收尾后行必有内容，走"正文变过"那一支）。
         val baseline = if (inf.targetDbId != null) {
-            latest.value.rows.firstOrNull { it.uiKey == inf.uiKey }?.content
+            latest.value.gen.rows.firstOrNull { it.uiKey == inf.uiKey }?.content
         } else {
             null
         }
@@ -400,12 +400,12 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
             AppLog.i(
                 "chat",
                 "打印续接 uiKey=${inf.uiKey} roundId=${inf.roundId} 已显示=${resumeAt}cp " +
-                    "速率=${state.revealSpeed.cps}cp/s",
+                    "速率=${state.gen.revealSpeed.cps}cp/s",
             )
         } else {
             AppLog.i(
                 "chat",
-                "打印开始 uiKey=${inf.uiKey} roundId=${inf.roundId} 速率=${state.revealSpeed.cps}cp/s",
+                "打印开始 uiKey=${inf.uiKey} roundId=${inf.roundId} 速率=${state.gen.revealSpeed.cps}cp/s",
             )
         }
     }
@@ -424,11 +424,11 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
             }
             val st = latest.value
             // 收缩窗口期：布局正被动画改（r2 §13.1 C3），这段时间**禁止推进**
-            if (st.collapse != null) {
+            if (st.gen.collapse != null) {
                 reveal.pacer.idle(now)
                 continue
             }
-            if (st.revealSpeed == RevealSpeed.Off) {
+            if (st.gen.revealSpeed == RevealSpeed.Off) {
                 clearReveal("切不限速")
                 break
             }
@@ -436,7 +436,7 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
             // 判结束也只看那一刻的目标 —— 不看"当前欠账"，否则模型一边吐字，欠账永远不为 0，
             // 快进就永远退不出来（v183 真机：刷完之后变成实时打印）。
             if (reveal.catchUp && revealShown >= reveal.catchUpTarget) reveal.catchUp = false
-            val baseRate = st.revealSpeed.cps.toFloat()
+            val baseRate = st.gen.revealSpeed.cps.toFloat()
             val rate = if (reveal.catchUp) maxOf(baseRate, reveal.catchUpRate) else baseRate
             // ① 增量数码点（只数新增后缀；全文重数只发生在"非追加变化"）
             val text = revealSource()
@@ -447,10 +447,10 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
             if (revealShown > count) revealShown = count
             // ② 生成结束的判定：只用**快照事实**（行在不在 + 正文与开轮基线比是否变过），
             //    不拿任何缓存文本当依据（缓存可能滞后，误判会把慢档一下子补满）。
-            val inf = st.inflight
+            val inf = st.gen.inflight
             val streaming = inf != null && inf.uiKey == myKey && inf.roundId == revealRoundId
             if (!streaming && !revealDone) {
-                val row = st.rows.firstOrNull { it.uiKey == myKey }
+                val row = st.gen.rows.firstOrNull { it.uiKey == myKey }
                 val unchanged = reveal.baselineContent != null &&
                     row?.content == reveal.baselineContent
                 if (row == null || unchanged) {
@@ -536,7 +536,7 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
     // 测量状态按**轮**分开（`remember(roundId)`）：新一轮天然从 0 开始，
     // 就不需要"进流时清零"—— 那个清零会和同一帧的首次测量打架（先测到 48dp、再被清成 0，
     // 于是平滑高度永远追 0，整轮都不跟底）。现在占位气泡与 isStreaming 同帧出现，这条更要紧。
-    val roundKey = state.inflight?.roundId
+    val roundKey = state.gen.inflight?.roundId
     var streamHeight by remember(roundKey) { mutableIntStateOf(0) }
     val smoothHeight = remember(roundKey) { Animatable(0f) }
     // 流式行**入场动画的进度**（0 = 还没开始长，1 = 已经长满）。见 `followBridgePx` 的第 1 条。
@@ -571,15 +571,15 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
         // 打印期：气泡是**布局自己长**出来的（前缀自己排版），没有"追高"这回事 —— 桥接恒 0。
         // 这正是本方案与 v179/v180 的分界：不再"用滞后换平滑"。
         revealKey != null -> 0f
-        !state.isStreaming || state.collapse != null -> 0f
+        !state.isStreaming || state.gen.collapse != null -> 0f
         inflightEnterProgress < 1f -> 0f
         smoothHeight.value <= 0f -> 0f
         else -> streamHeight - smoothHeight.value
     }
-    LaunchedEffect(streamHeight, state.collapse) {
+    LaunchedEffect(streamHeight, state.gen.collapse) {
         // C3：收缩窗口里**不追高度**。这里把平滑高度贴着实测高度走（snap），
         // 窗口一关它就是一个干净起点 —— 下一笔增长照常由"追高度差"那条动画消化。
-        if (state.collapse != null) {
+        if (state.gen.collapse != null) {
             smoothHeight.snapTo(streamHeight.toFloat())
             return@LaunchedEffect
         }
@@ -629,10 +629,10 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
     // （离开贴底 → 画面向上收一下）或凭空补上（回到贴底 → 向下沉一下），实测 8–151px。
     // 所以边界上做两件事：离开贴底把欠账折成滚动量；回到贴底把平滑高度对齐。
     var wasAtBottom by remember { mutableStateOf(atBottom) }
-    LaunchedEffect(streamHeight, readingStreamBubble, state.isStreaming, atBottom, state.collapse) {
+    LaunchedEffect(streamHeight, readingStreamBubble, state.isStreaming, atBottom, state.gen.collapse) {
         // C3：收缩窗口里不补滚动、不追基线（布局正被动画改）。基线跟到当前高度，
         // 窗口一关从这里接着算。
-        if (state.collapse != null) {
+        if (state.gen.collapse != null) {
             wasAtBottom = atBottom
             anchoredHeight = streamHeight
             return@LaunchedEffect
@@ -885,11 +885,11 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
         key(selectionEpoch) {
         // ── 唯一的行数据源（必须在 composable 里算，LazyColumn 的 DSL 不是 composable）──
         // 显示行 = 已提交的行 + （可能）正在生成的那一行。
-        // 生成行在这里**合成**，不进 `state.rows`：所以它不会被当成"已保存的消息"，
+        // 生成行在这里**合成**，不进 `state.gen.rows`：所以它不会被当成"已保存的消息"，
         // 也不会进提示词/导出。占位/流式/定稿三态用**同一个 uiKey**，
         // 落库那一帧只是数据变化 —— 不删条目、不建条目、不重播淡入、不重排长文本。
-        val inflightNow = state.inflight
-        val collapse = state.collapse
+        val inflightNow = state.gen.inflight
+        val collapse = state.gen.collapse
         val collapseKey = collapse?.uiKey
         // ── 重新生成的平滑收缩（r2 §13.1）────────────────────────────────────
         //
@@ -941,14 +941,14 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
             }
             wasCollapsing.value = collapseKey != null
         }
-        val displayRows: List<ChatRow> = remember(state.rows, inflightNow) {
+        val displayRows: List<ChatRow> = remember(state.gen.rows, inflightNow) {
             // 生成行一直在这里合成，正文可能还是空 —— 占位/流式/定稿三态是同一个 uiKey。
             when {
-                inflightNow == null -> state.rows
+                inflightNow == null -> state.gen.rows
                 // 就地改写（重新生成）：`rows` 原样交出去 —— 那一行本来就是时间线里的一条。
                 // 正文由 item 里按收缩窗口决定（窗口开窗前那一帧还得是旧正文）。
-                inflightNow.targetDbId != null -> state.rows
-                else -> state.rows + ChatRow(
+                inflightNow.targetDbId != null -> state.gen.rows
+                else -> state.gen.rows + ChatRow(
                     uiKey = inflightNow.uiKey,
                     role = ChatRole.Assistant,
                     content = inflightNow.text,
@@ -1010,10 +1010,10 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                 // 开场白翻页（用户 2026-11-25 第 3 条）：只在"还没说过话 + 不止一条"时出现。
                 // 箭头贴在第一屏最上面那条气泡的**上沿**，和气泡同一个 item —— 翻页时一起动，不会脱节。
                 val canSwitchGreeting = state.greetings.size > 1 &&
-                    state.rows.none { it.role == ChatRole.User }
+                    state.gen.rows.none { it.role == ChatRole.User }
                 val shownGreeting = greetingIndexOf(
                     state.greetings,
-                    state.rows.firstOrNull()?.content,
+                    state.gen.rows.firstOrNull()?.content,
                 )
                 // key = 行的**身份**（`uiKey`），不是下标：
                 // 下标键在中间删一条之后会把后面每条都换 key → 整列重播淡入（v161 的病根）。
@@ -1022,8 +1022,8 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                     key = { _, row -> row.uiKey },
                 ) { index, row ->
                     val isInflightRow = inflightNow != null && row.uiKey == inflightNow.uiKey
-                    val isLastSettled = row.uiKey == state.rows.lastOrNull()?.uiKey
-                    val isFirstSettled = row.uiKey == state.rows.firstOrNull()?.uiKey
+                    val isLastSettled = row.uiKey == state.gen.rows.lastOrNull()?.uiKey
+                    val isFirstSettled = row.uiKey == state.gen.rows.firstOrNull()?.uiKey
                     // 动作入口从"长按出抽屉"改成了气泡底下一排按钮（用户 2026-11-25 第 11 条）：
                     // 长按现在交给文字选择，按钮常驻可见，不用猜哪里能按。
                     val isLast = isLastSettled
@@ -1067,10 +1067,10 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                     // 判据只看"这条是不是那张卡的开场白"：会话第一条 + 还没人说过话 + 内容对得上。
                     val isGreetingMessage = isFirstSettled &&
                         shownGreeting >= 0 &&
-                        state.rows.none { it.role == ChatRole.User }
+                        state.gen.rows.none { it.role == ChatRole.User }
                     // 最后一条助手消息有多个 swipe 时，气泡下面挂一条 ‹ 2/3 ›（和开场白那条同款）
                     val showSwipeBar = !state.isStreaming && !isGreetingMessage &&
-                        isLast && isAssistant && state.lastSwipes.size > 1
+                        isLast && isAssistant && state.gen.lastSwipes.size > 1
                     // 这一行显示的正文。收缩窗口里**显示旧正文**（它会被高度裁掉，观感才是"收下去"）；
                     // 就地改写时正文来自 `inflight`；其余行照旧。
                     val collapseOpen = collapseKey == row.uiKey
@@ -1107,7 +1107,7 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                     // 预占要**从"现在的样子"过渡到"预留量"**，不能一上来就按预留量占 ——
                     // 否则点下去的那一帧整列会往上抬 40dp（用户 2026-11-26 报的"抬高一行字"）。
                     val settledChrome =
-                        if (state.lastSwipes.size > 1) ActionRowHeight + SwipeBarBlockHeight else ActionRowHeight
+                        if (state.gen.lastSwipes.size > 1) ActionRowHeight + SwipeBarBlockHeight else ActionRowHeight
                     val reserveChrome = ActionRowHeight + SwipeBarBlockHeight
                     // 打印没打完（已落库、游标还在）时，"画不画"和"占不占"要分开：
                     // - 不画：字还在一个一个出来，底下就冒出一排按钮、右下角还挂着 ‹ 2/3 ›，
@@ -1156,7 +1156,7 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                     // 打印中的行**不许**当收缩起点量：那会儿高度只是"前缀排出来"的一半，
                     // 量进 `lastBubbleHeight` 会让下一次重新生成从半截高度开始缩（方案 §3.8 第 2 条）。
                     val measureIdle = !isInflightRow && !collapseOpen && !isPrintingRow &&
-                        row.uiKey == state.rows.lastOrNull()?.uiKey &&
+                        row.uiKey == state.gen.rows.lastOrNull()?.uiKey &&
                         row.role == ChatRole.Assistant
                     // 探针挂在**气泡底板**上（量的是气泡自身，不是整行 86% 的槽位），
                     // 并且必须放在夹尺寸 modifier 的**外侧**：量到的才是"屏幕上真实多高"。
@@ -1231,11 +1231,11 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                         if (!chromeHidden && !chromeDeferred && showSwipeBar) {
                             Spacer(Modifier.height(Space.xs))
                             GreetingSwitchBar(
-                                current = state.lastSwipeId.coerceIn(
+                                current = state.gen.lastSwipeId.coerceIn(
                                     0,
-                                    (state.lastSwipes.size - 1).coerceAtLeast(0),
+                                    (state.gen.lastSwipes.size - 1).coerceAtLeast(0),
                                 ),
-                                total = state.lastSwipes.size,
+                                total = state.gen.lastSwipes.size,
                                 onSelect = { index ->
                                     clearReveal("换 swipe")
                                     viewModel.selectSwipe(index)

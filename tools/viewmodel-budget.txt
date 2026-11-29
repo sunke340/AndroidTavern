@@ -7,8 +7,17 @@
 # B5-0（2026-11-28）之后有两个目标文件：状态类型搬去 ChatState.kt 了，
 # 只盯 ChatViewModel 的话，"搬到 State 文件里继续长"就能绕过门禁。
 
-app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3127 public_fun=121 state_update=146
-app/src/main/kotlin/app/tavern/ChatState.kt nonblank=438 public_fun=0 state_update=0
+app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3138 public_fun=121 state_update=146
+app/src/main/kotlin/app/tavern/ChatState.kt nonblank=453 public_fun=0 state_update=0
+
+# B5-4（2026-11-29）：GenState 分组（行 / 流式 / 揭示 / 提示 7 个字段），**B5 全组收尾**。
+#   从这一批起**基线重定**：3138 / 453。之后任何一批都应当往下压，不再有分组脚手架可加 ——
+#   再涨就是真回归（多写了逻辑），不是搬家。
+#   这批的 +11（VM）来自把几处塞成一行的多层 copy 排回多行（`it.copy(gen = it.gen.copy(...), x, y)`
+#   → 一行一个参数）；State 的 +15 是 GenState 的声明（7 个字段 + KDoc）减去 UiState 里那 7 行、
+#   加上 `val gen` 一句。
+#   流式那几个函数里 `next` / `st` / `it` 三种接收者都出现过，机械替换时按"接收者"扫会漏的那种
+#   情况（B5-3 踩过）这次靠 `grep "<类型>: "` + 全字段名扫描兜住了。
 
 # ---- 已移出到其它文件的量（防止用"搬文件"刷指标）----
 # B5-1（2026-11-28）：EditState 分组。**分组本身会有 10 行左右的声明脚手架**

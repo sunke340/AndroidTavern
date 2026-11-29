@@ -311,7 +311,7 @@ fun MainScreen(viewModel: ChatViewModel = viewModel()) {
             // 组合树里的 —— 二级页（聊天 / 详情）上触发的提示会被底下那层 SnackbarHost 吃掉，
             // 用户什么都没看到（2026-11-25 删一条消息时才发现）。
             val globalSnack = remember { SnackbarHostState() }
-            val globalNotice = state.notice
+            val globalNotice = state.gen.notice
             LaunchedEffect(globalNotice?.id) {
                 if (globalNotice != null) {
                     globalSnack.showSnackbar(globalNotice.text)
