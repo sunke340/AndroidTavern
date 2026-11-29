@@ -1405,3 +1405,18 @@ P0/P1 那套是：开场把原来那条从 `rows` 里 `dropLast` 掉、`inflight
 - **凡是"要真机才能验证、且每个厂商不一样"的能力，先问：坏了我们能不能兜住？**
   兜不住就别做成产品功能 —— 输入法已经解决了这件事。
 - 用户两次追问"你是怎么确认的"是对的：两次都逼出了我陈述里没有证据的那一半。
+
+## 按"接收者"批量替换会漏掉换了变量名的同一类型（2026-11-29，`apk-m240` 修）
+
+B5-3 把 10 个配置字段搬进 `ConfigState`，UI 侧的替换规则是 `state.<字段>` → `state.config.<字段>`。
+`ConfigSheets` 的快速换模型抽屉自己订阅了一份状态，**局部变量叫 `live`**（不是 `state`），于是
+`live.sessionOverride` 一处没跟上 —— 本机没有 kotlinc、7 个 check 也都不看引用解析，只有 CI 的
+`/app:compileDebugKotlin` 报 `Unresolved reference 'sessionOverride'`（run `46227275221`，提交 `e9cbb10`）。
+
+教训：
+
+- 改归属时**别只按一个接收者名扫**。先 `grep "<类型>: "` 把同类型的变量名找全
+  （`state` / `live` / `snapshot` / `st` / `current`），再逐个前缀替换；慢但可靠的做法是
+  **搜字段名本身**，逐条判断接收者是不是那个类型。
+- **"7 个 check 全绿"不等于"能编"**：纯 JVM 那个 job 只编 `core`/`data`，`:app` 的红要等
+  build job 才现形。括号/引号配平扫描能挡住"少个右括号"，挡不住"少改一处引用"。

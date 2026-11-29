@@ -458,8 +458,20 @@ Key 防抖时长不变。**单测**：不可得（依赖仓库）；只能真机
 | **B5-1** `EditState` 分组 | ✅ 完成，CI 绿 | `apk-m237` | VM 不变（3,343）；`ChatState.kt` 420（+11 声明脚手架） | 字段：`profileDraft` / `cardEditOpen` / `presetEditName` / `presetPromptDetail`；25 处引用改成 `state.edit.*` / `it.edit.copy(...)` |
 | **B5-2a** `NavState` 第一刀 | ✅ 完成，CI 绿 | `apk-m238` | VM +5（3,348）、State +15（435）：`nav = it.nav.copy(...)` 包装 | 6 个字段：`screen` / `chatOpen` / `returnToSessionsOnClose` / `settingsPage` / `showCardPicker` / `galleryOpen` |
 | **B5-2b** `NavState` 第二刀 | ✅ 完成 | tag **`apk-m239`** | VM 非空行 **3112 持平**；State 435 → **426** | 7 个下钻上下文字段（`detailCardId` / `detailTab` / `cardConfigPage` / `configPicker` / `sessionConfigOpen` / `worldBookView` / `worldBookEntry`，77 处引用）；`UiState` 里只剩 `detail`（数据，不是导航） |
-| B5-3 / B5-4 | ⬜ 未开始 | — | — | Config / Gen |
+| **B5-3** `ConfigState` 分组 | ✅ 完成，CI 绿 | `0f27410`（`e9cbb10` 红后修），tag **`apk-m240`** | VM 非空行 **3127**（+15）、State **438**（+12） | 10 个字段：连接三项（baseUrl/apiKey/model）+ 采样五项（原文）+ 两级覆盖（session/cardOverride）；`effective*` 仍留在 `UiState` 上，只把读的源头改成 `config.*` |
+| B5-4 `GenState` | ⬜ **下一批** | — | — | 行 / 流式 / 揭示 / 通知（引用最多）；**做完后重定棘轮基线** |
 | B6 分页 | ⬜ 未开始（需先设计） | — | — | — |
+
+**B5-3 的交付记录（四个值，2026-11-29）**：commit `0f27410`｜tag `apk-m240`｜
+tag release 资产 sha256 `48bd4a027cb44087b0c2c06bfbb6d818da8d9ac629b90a3ca2aa184a3df81285`（本机复算一致）｜
+`BUILD_ID` 读数 = `0f2741023ee69b048d131363626cb3fd5ed34a04`（`classes17.dex`）；签名指纹一致。
+⚠️ 真机验收**未做**，清单在 [status.md](dev/status.md)。
+
+**B5-3 红过一次（`e9cbb10`，run `46227275221`）**：`ConfigSheets` 的快速换模型抽屉订阅的局部
+变量叫 `live` 而不是 `state`，批量替换只认 `state.` 前缀，于是 `live.sessionOverride` 漏了 ——
+纯 JVM job 只编 `core`/`data`，`:app` 的红要等 build job。教训写进
+[pitfalls](dev/pitfalls.md)「按接收者批量替换会漏掉…」。修法：重新打 tag 指向 `0f27410`
+（删了旧 tag 再推，旧 tag 那次没有产物）。
 
 **B5-2b 的交付记录（四个值，2026-11-29）**：commit `e187130`｜tag `apk-m239`｜
 tag release 资产 sha256 `729c72ef376b76dedd10f0e6f8d6de670978b3b3dadc5edb856f78df311a5d34`（本机下载后复算一致）｜
