@@ -2521,6 +2521,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closePresetPrompt() = _state.update { it.copy(edit = it.edit.copy(presetPromptDetail = null)) }
 
+    /**
+     * 预设提示词编辑（R7）：正文修改 + 新增 + 删除。流程在独立文件，VM 只接线。
+     */
+    val presetPromptEditor: PresetPromptEditor = PresetPromptEditor(
+        state = { _state.value },
+        update = { transform -> _state.update(transform) },
+        presets = presetRepository,
+        reload = { name -> refreshPresets(); loadPresetIntoState(name) },
+        coroutineScope = viewModelScope,
+        onNotice = { text -> notify(text) },
+    )
+
     fun deletePreset(name: String) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { presetRepository.delete(name) }

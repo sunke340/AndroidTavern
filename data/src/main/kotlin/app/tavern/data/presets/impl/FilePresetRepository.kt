@@ -83,6 +83,43 @@ public class FilePresetRepository(context: Context) : PresetRepository {
         return entries.ifEmpty { null }
     }
 
+    override fun raw(name: String): String? {
+        val file = File(dir, "$name.json")
+        if (!file.isFile) return null
+        return runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+    }
+
+    override fun savePromptContent(name: String, identifier: String, content: String): Boolean =
+        writePatched(name) { raw ->
+            app.tavern.core.preset.patchPromptContent(raw, identifier, content)
+        }
+
+    override fun addPrompt(name: String, identifier: String, displayName: String, content: String): Boolean {
+        val ok = writePatched(name) { raw ->
+            app.tavern.core.preset.addPrompt(raw, identifier, displayName, content)
+        }
+        if (!ok) return false
+        // 顺序覆盖里没有这条的话，界面上会"加了却看不见/发不出去"
+        orderOverride(name)?.let { setOrderOverride(name, it + PromptOrderEntry(identifier, true)) }
+        return true
+    }
+
+    override fun deletePrompt(name: String, identifier: String): Boolean {
+        val ok = writePatched(name) { raw ->
+            app.tavern.core.preset.deletePrompt(raw, identifier)
+        }
+        if (!ok) return false
+        orderOverride(name)?.let { setOrderOverride(name, it.filterNot { e -> e.identifier == identifier }) }
+        return true
+    }
+
+    private fun writePatched(name: String, patch: (String) -> String?): Boolean {
+        val file = File(dir, "$name.json")
+        val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return false
+        val json = patch(raw) ?: return false
+        return runCatching { file.writeText(json, Charsets.UTF_8) }.isSuccess
+    }
+
     override fun setOrderOverride(name: String, order: List<PromptOrderEntry>?) {
         val key = orderKey(name)
         prefs.edit().apply {

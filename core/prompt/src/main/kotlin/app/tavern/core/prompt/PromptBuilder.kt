@@ -206,9 +206,15 @@ public class PromptBuilder {
                     }
                 }
 
-                // 还没实现的注入点（未知 identifier）：不静默插到别处，
-                // 直接不发。宁可少一条，也不要打乱原版的顺序语义。
-                else -> Unit
+                // 未知 identifier：如果预设里给了正文（自定义提示词），按原版当一条 system 发；
+                // 注入点的 content 是 null，不会走到这里（parse 时不收空正文）。
+                // 这样"编辑预设时新增的一条提示词"才真的会发出去。
+                else -> {
+                    val content = prompts[entry.identifier].orEmpty()
+                    if (content.isNotBlank()) {
+                        messages += system(substitute(content, charName, userName, outlets))
+                    }
+                }
             }
         }
 

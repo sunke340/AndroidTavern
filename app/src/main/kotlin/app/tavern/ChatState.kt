@@ -105,6 +105,17 @@ data class WorldBookEntryDraft(
     val enabled: Boolean,
 )
 
+/**
+ * 正在编辑的预设提示词（R7）。[identifier] 为 null = 新增（保存时生成 `custom-<时间戳>`）。
+ * 注入口（`chatHistory` 那些）没有正文，不会进这个流程。
+ */
+data class PresetPromptDraft(
+    val presetName: String,
+    val identifier: String?,
+    val displayName: String,
+    val content: String,
+)
+
 /** 一次性提示（导入/删除的结果），用 Snackbar 显示；`id` 保证同一条不会重复弹。 */
 data class Notice(val id: Long, val text: String)
 
@@ -249,6 +260,8 @@ data class NavState(
  * 本轮只做归属调整：字段名、默认值、语义一律不动。
  */
 data class EditState(
+    /** 非 null 时显示「预设提示词编辑」页（四级）：正文与增删（R7）。 */
+    val presetPromptDraft: PresetPromptDraft? = null,
     /** 非 null 时显示「世界书条目编辑」页（四级）：正文/关键字/顺序/开关。 */
     val worldBookEntryDraft: WorldBookEntryDraft? = null,
     /** 非 null 时显示「档案编辑」页（三级）；null = 不在编辑。 */

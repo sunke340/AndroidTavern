@@ -26,12 +26,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,6 +96,13 @@ fun PresetEditScreen(state: UiState, viewModel: ChatViewModel) {
                 contentDescription = "更多",
             ) { menuOpen = true }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("新增提示词") },
+                    onClick = {
+                        menuOpen = false
+                        viewModel.presetPromptEditor.open(null)
+                    },
+                )
                 DropdownMenuItem(
                     text = { Text("恢复默认顺序") },
                     onClick = {
@@ -159,7 +169,14 @@ fun PresetEditScreen(state: UiState, viewModel: ChatViewModel) {
                                     .clickable(
                                         interactionSource = press,
                                         indication = null,
-                                    ) { viewModel.openPresetPrompt(entry.identifier) }
+                                    ) {
+                                        // 有正文的提示词直接进编辑器；注入点（没有正文）看只读说明
+                                        if (state.presetPrompts.containsKey(entry.identifier)) {
+                                            viewModel.presetPromptEditor.open(entry.identifier)
+                                        } else {
+                                            viewModel.openPresetPrompt(entry.identifier)
+                                        }
+                                    }
                                     .padding(horizontal = RowToken.padH),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -269,6 +286,84 @@ fun PresetPromptScreen(state: UiState, viewModel: ChatViewModel) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
+        }
+    }
+}
+
+/**
+ * 预设提示词编辑（R7）：正文修改 + 新增 + 删除。
+ *
+ * 只有"有正文的提示词"进这里（main / nsfw / jailbreak / 自定义…）；`chatHistory` 这类注入口
+ * 没有正文，点进去仍是只读说明。写回走 `PresetPatch`：只动 `prompts` 与 `prompt_order`，
+ * 预设里另外几十个键原样保留。
+ */
+@Composable
+fun PresetPromptEditScreen(state: UiState, viewModel: ChatViewModel) {
+    val draft = state.edit.presetPromptDraft ?: return
+    val confirm = remember { ConfirmController() }
+    var askDelete by remember { mutableStateOf(false) }
+    val isNew = draft.identifier == null
+
+    GlassDetailScaffold(
+        title = if (isNew) "新增提示词" else promptLabel(draft.identifier.orEmpty()),
+        subtitle = draft.presetName,
+        onBack = viewModel.presetPromptEditor::close,
+        glass = state.visualEffects.effective() == VisualEffects.Glass,
+        headerMode = DetailHeaderMode.Translucent,
+        confirmController = confirm,
+        actions = {
+            CapsuleIcon(icon = Icons.Filled.Check, contentDescription = "保存") {
+                viewModel.presetPromptEditor.save()
+            }
+        },
+    ) { padding ->
+        val overscroll = rememberRubberOverscroll()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = padding.calculateBottomPadding())
+                .rubberOverscroll(overscroll)
+                .verticalScroll(rememberScrollState())
+                .padding(top = padding.calculateTopPadding())
+                .padding(horizontal = Space.l, vertical = Space.l),
+        ) {
+            if (isNew) {
+                OutlinedTextField(
+                    value = draft.displayName,
+                    onValueChange = { value -> viewModel.presetPromptEditor.edit { it.copy(displayName = value) } },
+                    label = { Text("名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(Space.m))
+            }
+            OutlinedTextField(
+                value = draft.content,
+                onValueChange = { value -> viewModel.presetPromptEditor.edit { it.copy(content = value) } },
+                label = { Text("正文") },
+                minLines = 10,
+                maxLines = 30,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (!isNew) {
+                Spacer(Modifier.height(Space.m))
+                TextButton(onClick = { askDelete = true }) {
+                    Text("删除这条提示词", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+
+        if (askDelete) {
+            ConfirmDeleteDialog(
+                title = "删除这条提示词？",
+                message = "会从预设文件里删掉这一段，并从发送顺序里移除，不能撤销。",
+                onConfirm = {
+                    askDelete = false
+                    viewModel.presetPromptEditor.delete()
+                },
+                onDismiss = { askDelete = false },
+                controller = confirm,
+            )
         }
     }
 }

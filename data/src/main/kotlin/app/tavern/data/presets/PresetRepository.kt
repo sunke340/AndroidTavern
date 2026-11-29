@@ -48,4 +48,16 @@ public interface PresetRepository {
     public fun orderOverride(name: String): List<PromptOrderEntry>?
 
     public fun setOrderOverride(name: String, order: List<PromptOrderEntry>?)
+
+    /** 原始 JSON（写回/导出用；不经过模型，未知字段不丢）。 */
+    public fun raw(name: String): String?
+
+    /** 改一条提示词的正文；只动 `prompts[].content`。 */
+    public fun savePromptContent(name: String, identifier: String, content: String): Boolean
+
+    /** 新增一条自定义提示词，并追加到顺序覆盖（如果存在）。identifier 重复返回 false。 */
+    public fun addPrompt(name: String, identifier: String, displayName: String, content: String): Boolean
+
+    /** 删除一条提示词（prompts 与顺序里一起删）。 */
+    public fun deletePrompt(name: String, identifier: String): Boolean
 }
