@@ -1,6 +1,10 @@
 # 消息分页（B6）技术设计
 
-> 状态：**S1 已实施**（`e939f4d`，2026-11-29）；**S2 / S3 未做**。本文是设计稿，不是验收记录。
+> 状态：**S1 已实施**（`e939f4d`，修 CI 红后 `47fb653`；tag `apk-m242`）；**S2 / S3 未做**。本文是设计稿，不是验收记录。
+>
+> S1 的四个值（2026-11-29）：commit `47fb653`｜tag `apk-m242`｜sha256
+> `4516c01748dbaf8cabf69a754a540eba7c29f08acb26c31cb40c90237c77a9b5`（本机复算一致）｜
+> `BUILD_ID` = `47fb6531c444828b9149deedb873ae232f485ed0`（`classes17.dex`）；签名 `55:E0:C6:…:0B:E7` 一致。
 > 来源：[plan-chatviewmodel-split.md](plan-chatviewmodel-split.md) 的 B6 一节和 ADR 0003 的「分页仍要做」。
 > 依据：`data/chat/*`、`ChatViewModel` 的会话/发送链、`ChatScreen` 的列表与跟随机关。
 
@@ -24,10 +28,20 @@
 5. **D7 的推论不能当数据层不变量**：`importSession` 可以把"只有助手消息"的历史导进来，所以
    "没有用户消息 ⟹ 至多一条"只在**正常使用**下成立。判据必须是 `firstMessageId`（这一行是不是会话第一条），
    `hasUserMessage` 只决定"要不要出现翻页箭头"；"窗口第一条"只在"它确实是会话第一条"时才可用。
-6. **F 的边界要写成可数的表**（S2 自测用）：`limit+1` 探测；DESC 取 `limit+1` 条后**丢掉最旧那条**再反转成升序；
-   `limit <= 0` 直接返回空。期望值：0 条 → 空 + `hasMore=false`；1 / 49 / 50 条 → 全给 + false；
-   51 条 → 50 条 + true；100 → 50 + true；101 → 50 + true（第二页 51 条 → 50 + false）。
-   空会话首屏 → 空 + false。索引 `(session_id, id)` 同时满足过滤与 `ORDER BY id DESC`，**不需要迁移**。
+6. **F 的边界已在本机跑过**（2026-11-29，用 Python 内建 sqlite3 + 与 `TavernDatabase` 相同的 schema/索引，
+   不是"看着对"）：`limit+1` 探测 → 多了就**丢掉最旧那条**再反转成升序。实测结果：
+
+   | 库里有 | 页数 | 最终加载 | 完整性 |
+   |---|---|---|---|
+   | 0 / 1 / 49 / 50 | 1 | 0 / 1 / 49 / 50 | ✅ |
+   | 51 | 2 | 51 | ✅ |
+   | 100 | 2 | 100 | ✅ |
+   | 101 | 3 | 101 | ✅ |
+
+   `EXPLAIN QUERY PLAN` 是 `SEARCH messages USING COVERING INDEX idx_messages_session
+   (session_id=? AND id<?)` —— 一条索引同时满足过滤、排序、取列，**不需要迁移**、也不用回表。
+   删掉中间一段（40..60）再从头翻：80 条、顺序连续、没有 40..60，**不重不漏**。
+   ⚠️ 这是 SQLite 引擎的行为（Android 用的是同一个引擎），**不是**在 Android 上跑过。
 
 ## 0. 一句话
 
