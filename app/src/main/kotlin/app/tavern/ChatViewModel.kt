@@ -50,6 +50,8 @@ import app.tavern.data.chat.StoredMessage
 import app.tavern.data.log.AppLog
 import app.tavern.data.settings.Persona
 import app.tavern.data.sessionstate.SessionScanStateRepository
+import app.tavern.core.model.BookOverride
+import app.tavern.core.model.CARD_BOOK_KEY
 import app.tavern.core.model.ConfigOverride
 import app.tavern.data.config.ConfigOverrideRepository
 import app.tavern.data.settings.CardBookOverride
@@ -2312,6 +2314,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             refreshWorldBooks()
         }
     }
+
+    /**
+     * 会话/卡层级的世界书配置（R3）。逻辑放在独立文件里 —— 上帝类只留一行接线。
+     */
+    val scopedBooks: ScopedBooksController = ScopedBooksController(
+        state = { _state.value },
+        update = { transform -> _state.update(transform) },
+        sessionId = { _state.value.sessionId },
+        cardId = { _state.value.nav.detailCardId },
+        currentCard = { card },
+        configOverrides = configOverrides,
+        worldBooks = worldBookRepository,
+        coroutineScope = viewModelScope,
+        onNotice = { text -> notify(text) },
+    )
 
     // ---- 预设（P1-5） ------------------------------------------------------
 

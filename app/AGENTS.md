@@ -161,6 +161,9 @@
   （用户 2026-11-25 第 2 条），留空 = 跟随上级；请求体只读 `UiState.effectiveTemperature` 那一组 getter。
 - **内置正则也是三级**（`builtinDisabled`，空集 = 明确全开、null = 跟随）：会话 > 卡 > 全局；
   选择页的「全部开启/关闭」对整页生效（含内置），卡/会话页里也能逐条开关。
+- **世界书三层**（R3，2026-11-30）：会话/卡页的「世界书」是**书单页**（每本一行开关，点进去逐条开关），
+  写的是 `ConfigOverride.bookOverrides`（键 = 书名 / `@card`）；`ScopedBooksController` 管这套动作，
+  VM 只有一行接线。开关显示该层生效值，回"跟随"用页头菜单「恢复跟随」；旧 `CardBookOverride` 读时合成。
 - **生效值只能从 `UiState.effective*` 这几个 getter 读**（profile / reasoning / preset /
   worldBookNames / regexIds / regexScripts / 采样五项 / builtinDisabled）。发送、世界书扫描、正则（输入与显示）、连接参数全读它们；
   别再在各处写 `x ?: y ?: z` —— 漏一层就是"显示 A、实际发 B"。

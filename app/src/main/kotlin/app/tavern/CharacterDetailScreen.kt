@@ -430,7 +430,7 @@ fun CharacterDetailScreen(state: UiState, viewModel: ChatViewModel) {
                                 }
 
                                 3 -> SettingLinkRow("世界书", "参与 ${cardBooks.size} 本 · $cardBooksSrc") {
-                                    viewModel.openConfigPicker(ConfigScope.Card, ConfigKind.WorldBook)
+                                    viewModel.scopedBooks.openScope(ConfigScope.Card)
                                 }
 
                                 4 -> SettingLinkRow("正则", "参与 ${cardRegex.size} 条 · $cardRegexSrc") {

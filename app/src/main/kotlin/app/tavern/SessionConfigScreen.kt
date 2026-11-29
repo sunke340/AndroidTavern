@@ -129,7 +129,7 @@ fun SessionConfigScreen(state: UiState, viewModel: ChatViewModel) {
                     }
 
                     2 -> SettingLinkRow("世界书", "参与 ${books.size} 本 · $booksSrc") {
-                        viewModel.openConfigPicker(ConfigScope.Session, ConfigKind.WorldBook)
+                        viewModel.scopedBooks.openScope(ConfigScope.Session)
                     }
 
                     3 -> SettingLinkRow("正则", "参与 ${regex.size} 条 · $regexSrc") {

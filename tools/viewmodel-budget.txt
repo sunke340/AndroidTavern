@@ -7,8 +7,8 @@
 # B5-0（2026-11-28）之后有两个目标文件：状态类型搬去 ChatState.kt 了，
 # 只盯 ChatViewModel 的话，"搬到 State 文件里继续长"就能绕过门禁。
 
-app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3276 public_fun=122 state_update=148
-app/src/main/kotlin/app/tavern/ChatState.kt nonblank=483 public_fun=0 state_update=0
+app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3292 public_fun=122 state_update=149
+app/src/main/kotlin/app/tavern/ChatState.kt nonblank=507 public_fun=0 state_update=0
 
 # B5-4（2026-11-29）：GenState 分组（行 / 流式 / 揭示 / 提示 7 个字段），**B5 全组收尾**。
 #   从这一批起**基线重定**：3138 / 453。之后任何一批都应当往下压，不再有分组脚手架可加 ——
@@ -60,3 +60,7 @@ app/src/main/kotlin/app/tavern/ChatState.kt nonblank=483 public_fun=0 state_upda
 # R3 世界书三级（2026-11-30）：VM +4 —— scanWorldInfo 多传会话/卡两层书覆盖，
 #   以及 refreshWorldBooks 改成"所有书都解析"（否则被全局关掉的书无法被会话层重新打开）。
 #   规则本身在 core/lorebook 的 BookLayers，VM 只做接线。
+
+# R3 世界书三级界面（2026-11-30）：VM +16 只多了 `scopedBooks` 属性接线（逻辑在
+#   ScopedBooksController.kt，独立文件）；State +24 是 ScopedBookView / ScopedBookRow
+#   与两个导航字段。规则与动作都不在 VM 里，棘轮不再涨这一块。

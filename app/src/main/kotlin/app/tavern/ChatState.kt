@@ -46,6 +46,28 @@ data class WorldBookEntryView(
     val forcedOn: Boolean,
 )
 
+/**
+ * 会话/卡作用域下的某一本书（R3）：书级 + 条目级由该层的 `ConfigOverride.bookOverrides` 决定。
+ *
+ * [entries] 里的 `enabled` 已经是**该层生效值**（会话 > 卡 > 文件）；点开关写的是**当前层**。
+ */
+data class ScopedBookView(
+    val scope: ConfigScope,
+    val key: String,
+    val title: String,
+    val embedded: Boolean,
+    val entries: List<WorldBookEntryView>,
+)
+
+/** 书单页的一行：哪本、几条、这一层生效的开关。 */
+data class ScopedBookRow(
+    val key: String,
+    val title: String,
+    val entryCount: Int,
+    val enabled: Boolean,
+    val embedded: Boolean,
+)
+
 data class WorldBookView(
     val name: String,
     val entries: List<WorldBookEntryView>,
@@ -197,6 +219,10 @@ data class NavState(
     val worldBookView: WorldBookView? = null,
     /** 世界书条目全文页；非空 = 目的地是那一页。 */
     val worldBookEntry: WorldBookEntryDetail? = null,
+    /** 会话/卡级世界书书单页（R3）；非 null = 目的地是那一页。 */
+    val worldBookScope: ConfigScope? = null,
+    /** 会话/卡级世界书条目页（R3）；非 null = 目的地是那一页。 */
+    val scopedBook: ScopedBookView? = null,
 )
 
 /**

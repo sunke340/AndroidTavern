@@ -121,6 +121,12 @@ internal sealed interface Destination {
     data class WorldBookEntries(val name: String) : Destination
     /** 世界书条目 / 卡内嵌书条目 → 看全文（三级）。 */
     data object WorldBookEntry : Destination
+
+    /** 会话/卡层级的世界书书单（R3）。 */
+    data class WorldBookScope(val scope: ConfigScope) : Destination
+
+    /** 会话/卡层级的世界书条目页（R3）。 */
+    data class ScopedBookEntries(val scope: ConfigScope) : Destination
     /** 组件预览（debug only，从 设置 → 关于 进）。 */
     data object Gallery : Destination
     /** 设置 → 预设 → 某一份（三级）：提示词顺序的开关与拖动。 */
@@ -148,6 +154,8 @@ private fun depthOf(destination: Destination): Int = when (destination) {
     Destination.ProfileEdit -> 2
     is Destination.WorldBookEntries -> 2
     Destination.WorldBookEntry -> 3
+    is Destination.WorldBookScope -> if (destination.scope == ConfigScope.Session) 4 else 3
+    is Destination.ScopedBookEntries -> if (destination.scope == ConfigScope.Session) 5 else 4
     Destination.Gallery -> 2
     is Destination.PresetEdit -> 2
     Destination.PresetPrompt -> 3
@@ -166,6 +174,8 @@ private fun labelOf(destination: Destination): String = when (destination) {
     Destination.ProfileEdit -> "profile-edit"
     is Destination.WorldBookEntries -> "worldbook"
     Destination.WorldBookEntry -> "wb-entry"
+    is Destination.WorldBookScope -> "wb-scope/${destination.scope.name}"
+    is Destination.ScopedBookEntries -> "wb-scope-entries/${destination.scope.name}"
     Destination.Gallery -> "gallery"
     is Destination.PresetEdit -> "preset-edit"
     Destination.PresetPrompt -> "preset-prompt"
@@ -236,6 +246,8 @@ fun MainScreen(viewModel: ChatViewModel = viewModel()) {
             val cardConfig = state.nav.cardConfigPage
             val settingsPage = state.nav.settingsPage
             val worldBook = state.nav.worldBookView
+            val wbScope = state.nav.worldBookScope
+            val scopedBook = state.nav.scopedBook
             val editingProfile = state.edit.profileDraft != null
             val presetEdit = state.edit.presetEditName
             val configPicker = state.nav.configPicker
@@ -243,6 +255,8 @@ fun MainScreen(viewModel: ChatViewModel = viewModel()) {
             val destination: Destination = when {
                 // 条目全文叠在最上面（从书条目页或卡配置页进）：返回各自落回原来的页
                 state.nav.worldBookEntry != null -> Destination.WorldBookEntry
+                scopedBook != null -> Destination.ScopedBookEntries(scopedBook.scope)
+                wbScope != null -> Destination.WorldBookScope(wbScope)
                 // 选一项的页面叠在最上面：返回落回各自的父页（会话配置 / 角色详情）
                 configPicker != null -> Destination.ConfigPicker(configPicker)
                 // 会话配置叠在聊天页之上：返回落回聊天（chatOpen 保持 true）
@@ -371,6 +385,16 @@ fun MainScreen(viewModel: ChatViewModel = viewModel()) {
                         Destination.WorldBookEntry -> {
                             if (live) BackHandler { viewModel.closeWorldBookEntry() }
                             WorldBookEntryScreen(state = snap, viewModel = viewModel)
+                        }
+
+                        is Destination.WorldBookScope -> {
+                            if (live) BackHandler { viewModel.scopedBooks.closeScope() }
+                            WorldBookScopeScreen(state = snap, viewModel = viewModel)
+                        }
+
+                        is Destination.ScopedBookEntries -> {
+                            if (live) BackHandler { viewModel.scopedBooks.closeBook() }
+                            ScopedBookEntriesScreen(state = snap, viewModel = viewModel)
                         }
 
                         is Destination.Detail -> {

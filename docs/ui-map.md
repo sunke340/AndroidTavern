@@ -77,6 +77,8 @@
 | 档案编辑 | `ProfileEditScreen` | 设置 · 模型 → 某档案 / 右上「+」 |
 | 世界书条目 | `WorldBookEntriesScreen` | 设置 · 世界书 → 某本；卡详情 → 配置 → 内嵌世界书 |
 | 条目全文 | `WorldBookEntryScreen` | 世界书条目 → 点某条（全局书与卡内嵌书共用） |
+| 世界书书单（会话/卡） | `WorldBookScopeScreen` | 会话配置 / 卡的配置 →「世界书」；每本一行开关，点进去逐条开关（R3） |
+| 世界书条目（会话/卡） | `ScopedBookEntriesScreen` | 书单 → 某本；开关写的是**当前层**（R3） |
 | 预设编辑 | `PresetEditScreen` | 设置 · 预设 → 长按某份 → 编辑 |
 | 提示词全文 | `PresetPromptScreen` | 预设编辑 → 点某一段（只读，可长按复制） |
 | 会话配置 | `SessionConfigScreen` | 聊天 → 页头右上「⋮」 |
@@ -173,6 +175,7 @@
 | 条目行 | 世界书条目两页 | 两行预览 + 行尾开关（三态） | `WorldBookEntryRow` |
 | 条目行 · 强制提示 | 世界书列表顶部 | 一行小字解释红色含义，只在有强制条目时出现 | `WorldBookForcedHint` |
 | 条目行 · 批量菜单 | 世界书页右上 | 全部开启 / 全部关闭 / 恢复默认 | `WorldBookBulkMenu` |
+| 恢复跟随 | 会话/卡书单页与条目页右上 | 清掉这一层（或这一本）的世界书覆盖，回到跟随上级 | `ScopedBooksController.resetScope/resetBook` |
 | 勾选圈 | 单选行左侧 | 实心圈带勾 = 当前 | `ActiveMark` |
 | 分段控件 | 采样参数、外观 | 一排等宽格子，选中有滑块 | `SegmentedRow` |
 | 分区标题 | 设置页 | 小节标题 | `SectionLabel` |
