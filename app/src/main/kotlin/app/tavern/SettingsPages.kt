@@ -453,7 +453,16 @@ private fun ThemeSwatch(preset: ThemePreset, selected: Boolean, onClick: () -> U
 private fun WorldBookPage(state: UiState, viewModel: ChatViewModel) {
     // 删除走长按：行尾只留开关，不再塞一个删除图标（那会让每行都很挤，也容易误触）
     var pendingDelete by remember { mutableStateOf<String?>(null) }
+    var pendingExport by remember { mutableStateOf<String?>(null) }
     val sheet = LocalSheetController.current
+    // 导出走系统文件选择器：原始 .json 原样写出，不需要存储权限
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val name = pendingExport
+        if (uri != null && name != null) viewModel.exportWorldBook(name, uri)
+        pendingExport = null
+    }
 
     if (state.worldBooks.isEmpty()) {
         EmptyHint("还没有全局世界书。点右上「+」导入 PC 版的世界书 .json，打开开关后它对所有会话生效。")
@@ -483,6 +492,10 @@ private fun WorldBookPage(state: UiState, viewModel: ChatViewModel) {
                     sheet.show(
                         title = book.name,
                         actions = listOf(
+                            SheetAction("导出世界书") {
+                                pendingExport = book.name
+                                exportLauncher.launch("${book.name}.json")
+                            },
                             SheetAction("删除世界书", destructive = true) {
                                 pendingDelete = book.name
                             },

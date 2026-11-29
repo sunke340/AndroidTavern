@@ -627,6 +627,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val cardCreator = CardCreator(contentResolver, cardRepository)
+
+    /** 从零新建角色卡（R7）：图片转换与落盘在 [CardCreator]，这里只管状态与导航。 */
+    fun createCardFromImage(uri: Uri) {
+        if (_state.value.importing) return
+        _state.update { it.copy(importing = true, status = "正在新建…") }
+        viewModelScope.launch {
+            val created = cardCreator.createFromImage(uri)
+            _state.update { it.copy(importing = false) }
+            if (created == null) {
+                notify("新建失败：图片读不出来，或写卡失败")
+                return@launch
+            }
+            _state.update { it.copy(cards = withContext(Dispatchers.IO) { cardRepository.list() }) }
+            openDetail(created)
+            openCardEditor()
+            AppLog.i("card", "新建卡完成 id=${created.take(12)}")
+            notify("已新建角色卡：填好字段后点 ✓ 保存")
+        }
+    }
+
     private suspend fun loadCard(id: String): CharacterCard? = withContext(Dispatchers.IO) {
         val bytes = cardRepository.load(id) ?: return@withContext null
         runCatching { PngCard.read(bytes) }.getOrNull()
@@ -2309,6 +2330,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { worldBookRepository.setEnabled(name, enabled) }
             refreshWorldBooks()
+        }
+    }
+
+    /** 导出世界书：把导入时的原始 `.json` 原样写到用户选的 SAF 位置（不重新序列化，字段一个不丢）。 */
+    fun exportWorldBook(name: String, uri: Uri) {
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) { worldBookRepository.raw(name) }
+            if (text == null) {
+                notify("导出失败：书文件不在了")
+                return@launch
+            }
+            runCatching {
+                contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) }
+                    ?: error("写不进去")
+            }.onSuccess {
+                AppLog.i("wi", "导出世界书 $name（${text.length} 字）")
+                notify("已导出「$name」")
+            }.onFailure {
+                AppLog.w("wi", "导出世界书失败：${it.message}")
+                notify("导出失败：${it.message}")
+            }
         }
     }
 

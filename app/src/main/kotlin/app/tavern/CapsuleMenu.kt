@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -91,11 +93,31 @@ fun GlassCapsuleMenuHost(
     val width = 208.dp
     val widthPx = with(density) { width.toPx() }
     val gapPx = with(density) { 6.dp.toPx() }
+    val origin = contentOrigin()
 
-    // 入场：从锚点那一角"长出来"（缩放 0.92 → 1，透明度 0 → 1）。离开不做动画：
-    // 点空白那一帧要立刻消失，等 150ms 才关会让人以为没点上。
-    val enter = remember(spec) { Animatable(0f) }
-    LaunchedEffect(spec) { enter.animateTo(1f, tween(Motion.Fast, easing = Motion.Decelerate)) }
+    // 目标尺寸**算出来**，不等测量：条目行高固定（11dp 上下内边距 + 一行正文），
+    // 菜单高 = 条目数 × 行高 + 上下 6dp。这样第一帧就能从按钮矩形开始形变，不会先闪一下终态。
+    val rowHeightPx = with(density) { MenuRowHeight.toPx() }
+    val paddingPx = with(density) { 6.dp.toPx() }
+    val targetHeightPx = rowHeightPx * spec.items.size + paddingPx * 2
+    val targetLeftPx = spec.anchor.right - widthPx
+    val targetTopPx = spec.anchor.bottom - origin.y + gapPx
+
+    // 真几何变形（用户 2026-11-30 定）：从按钮矩形长到菜单矩形。0 → 1。
+    val morph = remember(spec) { Animatable(0f) }
+    LaunchedEffect(spec) { morph.animateTo(1f, tween(Motion.Slow, easing = Motion.Decelerate)) }
+
+    val p = morph.value
+    fun lerp(from: Float, to: Float): Float = from + (to - from) * p
+
+    val leftPx = lerp(spec.anchor.left - origin.x, targetLeftPx)
+    val topPx = lerp(spec.anchor.top - origin.y, targetTopPx)
+    val wPx = lerp(spec.anchor.width, widthPx)
+    val hPx = lerp(spec.anchor.height, targetHeightPx)
+    // 圆角从"按钮的圆"（高的一半）过渡到菜单的卡片圆角
+    val radiusDp = lerp(spec.anchor.height / 2f, with(density) { Radius.card.toPx() }) / density.density
+    // 正文晚一点出现：前 35% 只看到面在长，避免字在按钮大小里挤成一团
+    val contentAlpha = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
 
     Box(Modifier.fillMaxSize()) {
         // 遮罩：只负责"点空白关掉"，不压暗（一片灰罩会把玻璃的观感全毁掉）
@@ -107,51 +129,47 @@ fun GlassCapsuleMenuHost(
                     indication = null,
                 ) { controller.dismiss() },
         )
-        val x = (spec.anchor.right - widthPx).roundToInt()
-        val y = (spec.anchor.bottom - contentOrigin().y + gapPx).roundToInt()
-        Box(
-            modifier = Modifier
-                .offsetInWindow(x, y)
-                .width(width)
-                .graphicsLayer {
-                    alpha = enter.value
-                    scaleX = 0.92f + 0.08f * enter.value
-                    scaleY = 0.92f + 0.08f * enter.value
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0f)
-                },
-        ) {
-            GlassSurface(
-                frost = frost,
-                contentOrigin = contentOrigin,
-                glass = glass,
-                shape = RoundedCornerShape(Radius.card),
-                // 菜单是 208dp 的一块，压在正文上：跟胶囊钮共用 Default(0.22) 会透到读不清
-                // （用户 2026-11-27 真机）。单独一档，见 LiquidGlassSpec.Menu。
-                liquid = LiquidGlassSpec.Menu,
+        if (spec.anchor.width > 0f) {
+            Box(
+                modifier = Modifier
+                    .offsetInWindow(leftPx.roundToInt(), topPx.roundToInt())
+                    .size(with(density) { wPx.toDp() }, with(density) { hPx.toDp() }),
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                GlassSurface(
+                    frost = frost,
+                    contentOrigin = contentOrigin,
+                    glass = glass,
+                    shape = RoundedCornerShape(radiusDp.dp),
+                    // 菜单是 208dp 的一块，压在正文上：跟胶囊钮共用 Default(0.22) 会透到读不清
+                    // （用户 2026-11-27 真机）。单独一档，见 LiquidGlassSpec.Menu。
+                    liquid = LiquidGlassSpec.Menu,
                 ) {
-                    spec.items.forEach { item ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) {
-                                    controller.dismiss()
-                                    item.onClick()
-                                }
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Text(
-                                item.label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        spec.items.forEach { item ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(MenuRowHeight)
+                                    .graphicsLayer { alpha = contentAlpha }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) {
+                                        controller.dismiss()
+                                        item.onClick()
+                                    }
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Text(
+                                    item.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     }
                 }
@@ -159,6 +177,9 @@ fun GlassCapsuleMenuHost(
         }
     }
 }
+
+/** 菜单条目行高：目标高度按它**算出来**，形变第一帧才不会先闪一下终态。 */
+private val MenuRowHeight = 42.dp
 
 /** `Modifier.offset { }` 的薄封装：这里是窗口坐标（相对骨架内容层），所以要扣掉内容原点。 */
 private fun Modifier.offsetInWindow(x: Int, y: Int): Modifier =

@@ -1010,6 +1010,9 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                 .rubberOverscroll(
                     overscroll,
                     scrollable = { listState.canScrollBackward || listState.canScrollForward },
+                    // 聊天页内容不满一屏也要有回弹（用户 2026-11-30 要求加回来）；
+                    // 短内容模式一次手势只认一个方向，不会回到 2026-11-26 的两头抽搐。
+                    allowWhenNotScrollable = true,
                 ),
             contentPadding = PaddingValues(
                 // 页头 + 状态栏 + 首项那 16dp 都由骨架算进 padding（contentSpacing = Space.l）

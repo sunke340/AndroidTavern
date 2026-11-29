@@ -106,6 +106,14 @@ class RubberOverscrollState internal constructor() {
     var rubberConstant: Float = 0.6f
 
     /**
+     * 「内容不满一屏」模式下的**锁定方向**：+1 / -1 / 0。
+     *
+     * 短列表往两边拖都是越界，如果两个方向都累积 raw，就会出现 2026-11-26 的"来回抽搐"。
+     * 所以一次手势只认第一次越界的方向：同向才长，反向只把已经拉出来的收回去（最多回到 0）。
+     */
+    internal var lockSign: Int = 0
+
+    /**
      * 系统「移除动画」开着时：跟手照旧（那是手指直接操纵），但松手**直接归零**，不播回弹弹簧。
      * 见 [rememberReduceMotion]。
      */
@@ -139,11 +147,20 @@ fun Modifier.rubberOverscroll(
      * 没得滚就**吃掉位移但不产生拉伸**（不吞掉的话会交给系统的 stretch overscroll，一样抖）。
      */
     scrollable: () -> Boolean = { true },
+    /**
+     * 内容不满一屏时**仍允许橡皮筋**（聊天页，2026-11-30 用户要求加回来）。
+     *
+     * 短列表两边都越界，所以这里用"一次手势只锁一个方向"的规则：同向继续拉长，
+     * 反向只把拉出来的收回去（回到 0 就停），不会在两头之间来回抽。
+     * 惯性（fling）在短内容里一律不吃、不累积，只负责把已有位移弹回去。
+     */
+    allowWhenNotScrollable: Boolean = false,
 ): Modifier {
     val density = LocalDensity.current
     // 用 rememberUpdatedState 而不是把它塞进 `remember` 的 key：调用方每次都传新 lambda，
     // 塞进 key 会让 nestedScroll 连接每帧重建（手势中途被换掉 = 掉一笔位移）。
     val scrollableNow by rememberUpdatedState(scrollable)
+    val allowShortNow by rememberUpdatedState(allowWhenNotScrollable)
     state.reduceMotion = reduceMotion
     // 参考尺寸固定 400dp：不随页面高度变，保证"每页拉到头距离一样"
     val referencePx = with(density) { 400.dp.toPx() }
@@ -172,6 +189,7 @@ fun Modifier.rubberOverscroll(
                 // 系统「移除动画」：不做回弹动画，位移立刻归零（跟手阶段不受影响）
                 if (state.reduceMotion) {
                     state.applyRaw(0f)
+                    state.lockSign = 0
                     return
                 }
                 val gen = state.gen
@@ -200,8 +218,25 @@ fun Modifier.rubberOverscroll(
 
             /** 往回拖时先把橡皮筋收回去，再让列表正常滚。 */
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                // 没得滚：不接管、不拉伸（位移由 onPostScroll 吃掉）
-                if (!scrollableNow()) return Offset.Zero
+                // 没得滚：默认不接管、不拉伸（位移由 onPostScroll 吃掉）；
+                // 聊天页允许短列表回弹时，只接管"往回拖"的那一半，把拉伸收回去。
+                if (!scrollableNow()) {
+                    if (!allowShortNow || state.isFling(source)) return Offset.Zero
+                    val current = state.raw
+                    if (current == 0f || available.y == 0f) return Offset.Zero
+                    if (current * available.y < 0f) {
+                        takeOver()
+                        val next = current + available.y
+                        if (next * current <= 0f) {
+                            state.applyRaw(0f)
+                            state.lockSign = 0
+                        } else {
+                            state.applyRaw(next)
+                        }
+                        return Offset(0f, available.y)
+                    }
+                    return Offset.Zero
+                }
                 // fling 不接管：它送来的位移由 onPostScroll 吃掉，绝不能让动画被反复掐死
                 if (state.isFling(source)) return Offset.Zero
                 takeOver()
@@ -224,10 +259,41 @@ fun Modifier.rubberOverscroll(
             /** 列表滚不动了：剩下的滚动量累积成原始越界量（视觉由公式决定，不做逐帧阻尼）。 */
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (available.y == 0f) return Offset.Zero
-                // 没得滚：**吃掉**这笔位移但不动画（返回 available = 全消费）。
+                // 没得滚：默认**吃掉**这笔位移但不动画（返回 available = 全消费）。
                 // 不能返回 Zero —— 那样会落到系统的 stretch overscroll 上，短列表照样抖。
                 if (!scrollableNow()) {
-                    state.flingEaten = false
+                    if (!allowShortNow) {
+                        state.flingEaten = false
+                        return Offset(0f, available.y)
+                    }
+                    // 聊天页的短内容：允许拉，但一次手势只认一个方向（否则两头交替 = 抽搐）。
+                    if (state.isFling(source)) {
+                        state.flingEaten = false
+                        takeOver()
+                        startSettle()
+                        return Offset(0f, available.y)
+                    }
+                    takeOver()
+                    val dir = if (available.y > 0f) 1 else -1
+                    if (state.raw == 0f || state.lockSign == 0) state.lockSign = dir
+                    val next = state.raw + available.y
+                    if (dir == state.lockSign) {
+                        if (abs(next) >= state.rawLimit) {
+                            state.applyRaw(if (next < 0f) -state.rawLimit else state.rawLimit)
+                            state.lockSign = 0
+                            startSettle()
+                        } else {
+                            state.applyRaw(next)
+                        }
+                    } else {
+                        // 反方向：只把拉出来的收回去，不往另一头长
+                        if (next * state.lockSign <= 0f) {
+                            state.applyRaw(0f)
+                            state.lockSign = 0
+                        } else {
+                            state.applyRaw(next)
+                        }
+                    }
                     return Offset(0f, available.y)
                 }
                 val fromFling = state.isFling(source)
@@ -275,7 +341,11 @@ fun Modifier.rubberOverscroll(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (!scrollableNow()) return available   // 没得滚：惯性直接吃掉，别交给系统
+                if (!scrollableNow()) {
+                    // 短内容里惯性一律吃掉；但如果已经有拉伸，要负责把它弹回去
+                    if (allowShortNow && state.raw != 0f) startSettle(available.y)
+                    return available
+                }
                 if (state.raw == 0f) return Velocity.Zero
                 takeOver()
                 startSettle(available.y)

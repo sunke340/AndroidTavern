@@ -124,6 +124,7 @@
 | 内容首项留白 | 二级页滚动内容 | 列表首项离页头底边 16dp，Column 页贴底边；页面不再自己算 | `contentSpacing`（骨架参数） |
 | 页头右上胶囊 | 页头右侧 | 只吃高度的玻璃胶囊，装图标 | `CapsuleIcon` |
 | 胶囊菜单 | 聊天页 ⋮ / 卡详情 ⋮ | 点胶囊从右下角长出来的液态玻璃菜单（点空白关） | `GlassCapsuleMenuHost` / `CapsuleMenuController` |
+| 新建角色卡 | 角色页右上（Create 图标） | 选相册图 → 建一张空卡 → 进编辑页 | `MainScreen.createAction` |
 | 搜索框 | 世界书条目页 / 世界书选择页顶部 | 单行输入，左侧放大镜 | `SearchField` |
 | 选择页批量菜单 | 世界书 / 正则选择页右上 | 全部开启 / 全部关闭 / 恢复默认（恢复默认 = 跟随上级） | `PickerBulkMenu` |
 | 页栈转场 | 页面切换 | 进：新页从右滑入；退：整屏滑走 | `PageStack` |

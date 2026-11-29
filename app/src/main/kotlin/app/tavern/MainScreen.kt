@@ -52,6 +52,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
@@ -553,6 +554,10 @@ private fun TabsRoot(
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.importCard(uri)
     }
+    // 从零新建：选一张相册图当卡面，其余字段建完再填
+    val createLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) viewModel.createCardFromImage(uri)
+    }
     // 真机上没有 logcat，玻璃到底有没有跑、坐标系对不对，只能靠这行日志事后判断。
     LaunchedEffect(glassOn) {
         if (!glassOn) return@LaunchedEffect
@@ -599,9 +604,18 @@ private fun TabsRoot(
             enabled = !state.importing,
         ) { importLauncher.launch(arrayOf("image/*")) }
     }
+    val createAction: @Composable () -> Unit = {
+        CapsuleIcon(
+            icon = Icons.Filled.Create,
+            contentDescription = "新建角色卡",
+            enabled = !state.importing,
+        ) { createLauncher.launch("image/*") }
+    }
     val headerActions: (@Composable () -> Unit)? = when (state.nav.screen) {
         Screen.Sessions -> newSessionAction
-        Screen.Characters -> importAction
+        Screen.Characters -> {
+            { Row { createAction(); importAction() } }
+        }
         Screen.Settings -> null
     }
     val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()

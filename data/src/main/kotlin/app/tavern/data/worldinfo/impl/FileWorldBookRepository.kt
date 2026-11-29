@@ -45,6 +45,12 @@ public class FileWorldBookRepository(context: Context) : WorldBookRepository {
         return WorldBookRef(name = name, entryCount = book.entries.size, enabled = name in enabledSet())
     }
 
+    override fun raw(name: String): String? {
+        val file = File(dir, "$name.json")
+        if (!file.isFile) return null
+        return runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+    }
+
     override fun delete(name: String) {
         File(dir, "$name.json").delete()
         setEnabled(name, false)

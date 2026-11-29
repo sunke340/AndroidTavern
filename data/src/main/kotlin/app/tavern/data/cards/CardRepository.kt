@@ -51,4 +51,10 @@ interface CardRepository {
      * 图片逐字节保留、卡片 JSON 用传入的 [card]（和 [saveCard] 同一条写回路径）。
      */
     fun saveCardAs(sourceId: String, name: String, card: app.tavern.core.card.CharacterCard): String?
+
+    /**
+     * **从零新建**一张卡：把已经写好卡片数据的 PNG 字节落盘（名字冲突自动 `-2`）。
+     * 返回文件名；写失败返回 null。与导入的区别是不需要源卡。
+     */
+    fun saveNew(png: ByteArray, name: String): String?
 }

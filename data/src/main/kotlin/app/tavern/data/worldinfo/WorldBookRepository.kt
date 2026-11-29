@@ -25,6 +25,9 @@ public interface WorldBookRepository {
      */
     public fun import(fileName: String, json: String): WorldBookRef
 
+    /** 原始 JSON 文本（导出用：原样还给用户，不经过我们的解析再序列化）。 */
+    public fun raw(name: String): String?
+
     public fun delete(name: String)
 
     /** 读出来解析好；文件没了 / 坏了返回 null。 */

@@ -237,6 +237,35 @@ class CardStore(context: Context) : CardRepository {
         }.onFailure { AppLog.e("card", "另存为卡失败", it) }.getOrNull()
     }
 
+    override fun saveNew(png: ByteArray, name: String): String? = runCatching {
+        val base = sanitize(name)
+        var id = "$base.png"
+        var suffix = 2
+        while (fileFor(id)?.isFile == true) {
+            if (suffix > 99) error("同名卡超过 99 张")
+            id = "$base-$suffix.png"
+            suffix++
+        }
+        val target = File(dir, id)
+        target.writeBytes(png)
+        // 列表缓存顺手写好（新建后马上刷新列表就不用再解析一遍）
+        runCatching {
+            val card = PngCard.read(png)
+            val meta = readMeta()
+            meta[id] = CardInfo(
+                length = target.length(),
+                modified = target.lastModified(),
+                name = card.name.orEmpty(),
+                description = card.description.orEmpty(),
+                bookCount = card.bookEntries().size,
+                tags = card.tags,
+            )
+            writeMeta(meta)
+        }
+        AppLog.i("card", "新建卡 $id ${png.size} 字节")
+        id
+    }.onFailure { AppLog.e("card", "新建卡失败", it) }.getOrNull()
+
     /** 卡目录里哪些文件算"一张卡"：`.png`，但排除备份与临时文件（2026-11-25 真机踩过）。 */
     private fun isCardFile(name: String): Boolean =
         name.endsWith(".png", ignoreCase = true) &&
