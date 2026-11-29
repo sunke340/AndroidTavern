@@ -6,6 +6,7 @@ import app.tavern.core.model.BookOverride
 import app.tavern.core.model.CARD_BOOK_KEY
 import app.tavern.core.model.ConfigOverride
 import app.tavern.data.config.ConfigOverrideRepository
+import app.tavern.data.log.AppLog
 import app.tavern.data.worldinfo.WorldBookRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
