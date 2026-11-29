@@ -69,6 +69,19 @@ public class PromptBuilder {
         /** 世界书里 `position = ANBottom`（3）的条目：拼在作者注**后面**。 */
         authorNoteBottom: List<String> = emptyList(),
         /**
+         * 提示词可用预算（token）。null = 不裁剪（老行为）。
+         *
+         * 给了预算就按原版的做法裁历史：**从最新往旧**一条条放，放不下就**停**（不是跳过继续），
+         * 只保留能装下的那一段后缀（`openai.js` 的 chatHistory 插入循环）。
+         * 前面已经加进去的 system / 示例算在预算里；历史里被裁掉的消息不发送。
+         */
+        tokenBudget: Int? = null,
+        /**
+         * 单条消息的 token 数（含原版每条消息的固定开销，**按角色算**）。
+         * [tokenBudget] 不为 null 时必须给。
+         */
+        countTokens: (ChatMessage) -> Int = { it.content.length },
+        /**
          * 这些 identifier 的正文**不许**被卡里的 `system_prompt` / `post_history_instructions` 顶掉。
          * 来自预设里每条提示词的 `forbid_overrides`（夹具 `P0-5-forbid-overrides`）。
          */
@@ -174,7 +187,7 @@ public class PromptBuilder {
                     // 历史消息原版也会逐条去掉 \r（"waste of tokens"，见 openai.js），这里照做。
                     // **第一条**（开场白）还要过宏替换：原版每次拼提示词都会重新替换 `chat[0].mes`
                     // （script.js:4490），老卡里的 `<user>` 就是靠这一步变成人设名的（R4）。
-                    messages += history.mapIndexed { index, message ->
+                    val prepared = history.mapIndexed { index, message ->
                         message.copy(
                             content = if (index == 0) {
                                 substituteMacros(message.content, charName, userName)
@@ -183,6 +196,21 @@ public class PromptBuilder {
                             },
                         )
                     }
+                    // 预算裁剪（R8）：原版从最新往旧放，第一条放不下就 break，所以留下的是**后缀**。
+                    val kept = if (tokenBudget == null) {
+                        prepared
+                    } else {
+                        var remaining = tokenBudget - messages.sumOf { countTokens(it) }
+                        val suffix = ArrayDeque<ChatMessage>()
+                        for (message in prepared.asReversed()) {
+                            val cost = countTokens(message)
+                            if (cost > remaining) break
+                            suffix.addFirst(message)
+                            remaining -= cost
+                        }
+                        suffix.toList()
+                    }
+                    messages += kept
                     // 作者注：插进**这一段历史**里（原版是往倒序的历史数组里 splice(depth)）。
                     // 位置 = 末尾往回 [AuthorNote.depth] 条；最少落在标记之后（夹具里它从不出现在
                     // `[Start a new Chat]` 之前）。

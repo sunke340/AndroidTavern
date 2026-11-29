@@ -1,0 +1,264 @@
+{
+  "_meta": {
+    "stVersion": "1.19.1",
+    "capturedAt": "2026-11-29T19:09:09.665Z",
+    "endpoint": "/api/backends/chat-completions/generate",
+    "how": "playwright + window.fetch 拦截，调用原版 Generate(\"normal\")",
+    "swipes": 0,
+    "continued": false,
+    "character": "Synthetic",
+    "world": null,
+    "wiSettings": null,
+    "maxPromptTokens": 500,
+    "promptOrder": [
+      {
+        "identifier": "dialogueExamples",
+        "enabled": false
+      },
+      {
+        "identifier": "main",
+        "enabled": true
+      },
+      {
+        "identifier": "worldInfoBefore",
+        "enabled": true
+      },
+      {
+        "identifier": "personaDescription",
+        "enabled": true
+      },
+      {
+        "identifier": "charDescription",
+        "enabled": true
+      },
+      {
+        "identifier": "charPersonality",
+        "enabled": true
+      },
+      {
+        "identifier": "scenario",
+        "enabled": true
+      },
+      {
+        "identifier": "enhanceDefinitions",
+        "enabled": false
+      },
+      {
+        "identifier": "nsfw",
+        "enabled": true
+      },
+      {
+        "identifier": "worldInfoAfter",
+        "enabled": true
+      },
+      {
+        "identifier": "chatHistory",
+        "enabled": true
+      },
+      {
+        "identifier": "jailbreak",
+        "enabled": true
+      }
+    ],
+    "context": {
+      "name1": "User",
+      "name2": "Synthetic",
+      "characterId": "7",
+      "chatId": "Synthetic - 2026-11-30@03h09m01s245ms",
+      "chatLength": 41
+    },
+    "userTurns": [
+      "TURN-01 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-02 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-03 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-04 longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment longsegment",
+      "TURN-05 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-06 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-07 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-08 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-09 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-10 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-11 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-12 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-13 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-14 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-15 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-16 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-17 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-18 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-19 alpha bravo charlie delta echo foxtrot golf hotel",
+      "TURN-20 alpha bravo charlie delta echo foxtrot golf hotel"
+    ],
+    "generateError": null
+  },
+  "request": {
+    "type": "normal",
+    "messages": [
+      {
+        "role": "system",
+        "content": "Write Synthetic's next reply in a fictional chat between Synthetic and User."
+      },
+      {
+        "role": "system",
+        "content": "DESC-ALPHA first line\nDESC-ALPHA second line mentions User and Synthetic"
+      },
+      {
+        "role": "system",
+        "content": "PERS-BETA"
+      },
+      {
+        "role": "system",
+        "content": "SCEN-GAMMA"
+      },
+      {
+        "role": "system",
+        "content": "[Start a new Chat]"
+      },
+      {
+        "role": "assistant",
+        "content": "ok"
+      },
+      {
+        "role": "user",
+        "content": "TURN-05 alpha bravo charlie delta echo foxtrot golf hotel"
+      },
+      {
+        "role": "assistant",
+        "content": "ok"
+      },
+      {
+        "role": "user",
+        "content": "TURN-06 alpha bravo charlie delta echo foxtrot golf hotel"
+      },
+      {
+        "role": "assistant",
+        "content": "ok"
+      },
+      {
+        "role": "user",
+        "content": "TURN-07 alpha bravo charlie delta echo foxtrot golf hotel"
+      },
+      {
+        "role": "assistant",
+        "content": "ok"
+      },
+      {
+        "role": "user",
+        "content": "TURN-08 alpha bravo charlie delta echo foxtrot golf hotel"
+      },
+      {
+        "role": "assistant",
+        "content": "ok"
+      },
+      {
+        "role": "user",
+        "content": "TURN-09 alpha bravo charlie delta echo foxtrot golf hotel"
+      },
+      {
+        "role": "assistant",
+        "content": "ok"
+      },
+      {
+        "role": "user",
+        "content": "TURN-10 alpha bravo charlie delta echo foxtrot golf hotel"
+      },
+      {
+        "role": "assistant",
+        "content": "ok"
+      },
+      {
+        "role": "user",
+        "content": "TURN-11 alpha bravo charlie delta echo foxtrot golf hotel"
+      },
+      {
+        "role": "assistant",
+        "content": "ok"
+      },
+      {
+        "role": "user",
+        "content": "TURN-12 alpha bravo charlie delta echo foxtrot golf hotel"
+      },
+      {
+        "role": "assistant",
+        "content": "ok"
+      },
+      {
+        "role": "user",
+        "content": "TURN-13 alpha bravo charlie delta echo foxtrot golf hotel"
+      },
+      {
+        "role": "assistant",
+        "content": "ok"
+      },
+      {
+        "role": "user",
+        "content": "TURN-14 alpha bravo charlie delta echo foxtrot golf hotel"
+      },
+      {
+        "role": "assistant",
+        "content": "ok"
+      },
+      {
+        "role": "user",
+        "content": "TURN-15 alpha bravo charlie delta echo foxtrot golf hotel"
+      },
+      {
+        "role": "assistant",
+        "content": "ok"
+      },
+      {
+        "role": "user",
+        "content": "TURN-16 alpha bravo charlie delta echo foxtrot golf hotel"
+      },
+      {
+        "role": "assistant",
+        "content": "ok"
+      },
+      {
+        "role": "user",
+        "content": "TURN-17 alpha bravo charlie delta echo foxtrot golf hotel"
+      },
+      {
+        "role": "assistant",
+        "content": "ok"
+      },
+      {
+        "role": "user",
+        "content": "TURN-18 alpha bravo charlie delta echo foxtrot golf hotel"
+      },
+      {
+        "role": "assistant",
+        "content": "ok"
+      },
+      {
+        "role": "user",
+        "content": "TURN-19 alpha bravo charlie delta echo foxtrot golf hotel"
+      },
+      {
+        "role": "assistant",
+        "content": "ok"
+      },
+      {
+        "role": "user",
+        "content": "TURN-20 alpha bravo charlie delta echo foxtrot golf hotel"
+      }
+    ],
+    "model": "gpt-4-turbo",
+    "temperature": 1,
+    "frequency_penalty": 0,
+    "presence_penalty": 0,
+    "top_p": 1,
+    "max_tokens": 100,
+    "stream": true,
+    "chat_completion_source": "openai",
+    "user_name": "User",
+    "char_name": "Synthetic",
+    "group_names": [],
+    "include_reasoning": true,
+    "enable_web_search": false,
+    "request_images": false,
+    "request_image_resolution": "",
+    "request_image_aspect_ratio": "",
+    "custom_prompt_post_processing": ""
+  }
+}

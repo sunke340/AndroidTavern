@@ -47,6 +47,21 @@ node tools/fixture/capture.mjs --out fixtures/expected/P0-5-macros.json \
 `substituteParams(chat[0].mes)`（`script.js:4490`），所以录到的是**替换后**的结果。
 `MacroGreetingFixtureTest` 拿它钉 `<USER>` / `<BOT>` / `<CHAR>` / `<CHARIFNOTGROUP>`。
 
+## 2.45 预算与历史裁剪：`--context` / `--response` / `--turns`
+
+```bash
+node tools/fixture/capture.mjs --out fixtures/expected/P1-6-history-trim.json \
+  --character Synthetic --no-wi --context 600 --response 100 \
+  --turns 'TURN-01 …|TURN-02 …|…' \
+  --prompt-order '[{"identifier":"dialogueExamples","enabled":false}]'
+```
+
+- `--context` / `--response` 设原版的 `openai_max_context` / `openai_max_tokens`，
+  预算 = 两者之差（`getMaxPromptTokens`）。
+- `--turns` 依次发这些用户消息（每条生成一条假回复 `ok`），用来造出"历史够长、必须裁剪"的局面。
+- 种子消息会写进夹具 `_meta.userTurns`，测试据此重建历史；`_meta.maxPromptTokens` 是原版算出的预算。
+- 想隔离"只裁历史"：关掉 `dialogueExamples`（示例块自己也有预算门控，混进来分不清谁被裁）。
+
 ## 2.5 两个夹具，两张卡
 
 | 夹具 | 卡 | 覆盖 |

@@ -49,6 +49,12 @@ const PERSONA_NAME = arg('persona-name', null);
 // 用来录"第一条消息里的宏会被替换"（R4，`<user>` / `{{user}}`）：原版在拼提示词前会
 // 重新 substituteParams(chat[0].mes)（script.js:4490）。
 const CHAT0_MES = arg('chat0-mes', null);
+// --context / --response：设原版的 openai_max_context / openai_max_tokens（拼提示词时的预算来源）。
+// 用来录"历史被裁剪"：预算 = context - response（原版 getMaxPromptTokens）。
+const CONTEXT = arg('context', null) ? Number(arg('context')) : null;
+const RESPONSE = arg('response', null) ? Number(arg('response')) : null;
+// --turns "a|b|c"：不读 seed 文件，直接把这几句话依次发进去（每条都会生成一条助手回复 'ok'）。
+const TURNS = arg('turns', null) ? String(arg('turns')).split('|') : null;
 // --persona-position：人设描述的位置（原版 persona_description_positions 的数值：0/2/3/4/9）。
 const PERSONA_POSITION = arg('persona-position', null) ? Number(arg('persona-position')) : null;
 // --an-text / --an-depth / --an-role：作者注（原版存在 extension_prompts['2_floating_prompt']，
@@ -104,9 +110,9 @@ if (process.argv.indexOf('--keep-chat') === -1) {
 // --seed：不直接写 JSONL（原版不认那种"手写聊天"），而是像用户一样把消息发进去：
 // 设 textarea → Generate('normal')。助手回复由假 SSE 统一给 'ok'，所以每轮可复现。
 // 多轮之后 capture 到的是最后一轮请求，历史里自然带上了前面几轮。
-const SEEDED_TURNS = SEED
+const SEEDED_TURNS = TURNS ?? (SEED
     ? JSON.parse(fs.readFileSync(path.resolve(ROOT, SEED), 'utf8')).userTurns
-    : [];
+    : []);
 
 async function loadPlaywright() {
     const candidates = [
@@ -144,7 +150,7 @@ try {
 
     const skipWorldInfo = process.argv.indexOf('--no-wi') !== -1;
 
-    const result = await page.evaluate(async ({ character, skipWorldInfo, userTurns, wiSettings, importEmbeddedWorld, selectWorld, promptOrder, swipes, doContinue, personaDesc, personaName, personaPosition, chat0Mes, anText, anDepth, anRole, anInterval, anPosition, forbidOverrides, promptContent, groupName }) => {
+    const result = await page.evaluate(async ({ character, skipWorldInfo, userTurns, wiSettings, importEmbeddedWorld, selectWorld, promptOrder, swipes, doContinue, personaDesc, personaName, personaPosition, chat0Mes, maxContext, maxResponse, anText, anDepth, anRole, anInterval, anPosition, forbidOverrides, promptContent, groupName }) => {
         const S = await import('./script.js');
         const { getContext } = await import('./scripts/st-context.js');
 
@@ -267,6 +273,13 @@ try {
             }
         }
 
+        // 预算：上下文与回复长度（原版 getMaxPromptTokens = context - response）
+        if (maxContext != null || maxResponse != null) {
+            const OAI = await import('./scripts/openai.js');
+            if (maxContext != null) OAI.oai_settings.openai_max_context = maxContext;
+            if (maxResponse != null) OAI.oai_settings.openai_max_tokens = maxResponse;
+        }
+
         // Generate 在 online_status === 'no_connection' 时会直接早退（它以为后端没连上）。
         // 我们拦截了 fetch，本来就不会真发出去，所以这里只是把它"骗"成已连接。
         if (typeof S.setOnlineStatus === 'function') {
@@ -348,7 +361,7 @@ try {
                 chatLength: context.chat?.length ?? 0,
             },
         };
-    }, { character: CHARACTER, skipWorldInfo, userTurns: SEEDED_TURNS, wiSettings: WI_SETTINGS, importEmbeddedWorld: IMPORT_EMBEDDED, selectWorld: SELECT_WORLD, promptOrder: PROMPT_ORDER, swipes: SWIPES, doContinue: DO_CONTINUE, personaDesc: PERSONA_DESC, personaName: PERSONA_NAME, personaPosition: PERSONA_POSITION, chat0Mes: CHAT0_MES, anText: AN_TEXT, anDepth: AN_DEPTH, anRole: AN_ROLE, anInterval: AN_INTERVAL, anPosition: AN_POSITION, forbidOverrides: FORBID_OVERRIDES, promptContent: PROMPT_CONTENT, groupName: GROUP_NAME });
+    }, { character: CHARACTER, skipWorldInfo, userTurns: SEEDED_TURNS, wiSettings: WI_SETTINGS, importEmbeddedWorld: IMPORT_EMBEDDED, selectWorld: SELECT_WORLD, promptOrder: PROMPT_ORDER, swipes: SWIPES, doContinue: DO_CONTINUE, personaDesc: PERSONA_DESC, personaName: PERSONA_NAME, personaPosition: PERSONA_POSITION, chat0Mes: CHAT0_MES, maxContext: CONTEXT, maxResponse: RESPONSE, anText: AN_TEXT, anDepth: AN_DEPTH, anRole: AN_ROLE, anInterval: AN_INTERVAL, anPosition: AN_POSITION, forbidOverrides: FORBID_OVERRIDES, promptContent: PROMPT_CONTENT, groupName: GROUP_NAME });
 
     if (!result.captured.length) {
         throw new Error(`没抓到请求。Generate 的错误：${result.error ?? '（无）'}\n上下文：${JSON.stringify(result.context)}\n期间发生的请求：${JSON.stringify(result.allCalls)}`);
@@ -377,6 +390,7 @@ try {
             maxPromptTokens: result.maxPromptTokens,
             promptOrder: result.appliedOrder,
             context: result.context,
+            userTurns: SEEDED_TURNS,
             generateError: result.error,
         },
         request: last.body,

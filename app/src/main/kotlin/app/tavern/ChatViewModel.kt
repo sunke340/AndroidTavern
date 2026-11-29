@@ -2973,6 +2973,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         forbidOverrideIds = snapshot.presetForbidOverrides,
                         // 世界书 outlet：`{{outlet::名字}}` 的取值表
                         outlets = scan.outletEntries,
+                        // 历史裁剪（R8）：预算 = 上下文 - 最大回复；计费按原版的消息规则
+                        // （每条 3 + 角色名 + 正文）。放不下的最旧消息不发送，界面仍显示全量。
+                        tokenBudget = snapshot.effectivePromptBudgetTokens,
+                        countTokens = { message ->
+                            Tokens.count(snapshot.config.model, message.role.name.lowercase()) +
+                                Tokens.count(snapshot.config.model, message.content) + 3
+                        },
                     )
                     // 继续：原版在 messages 末尾追加一条固定的 system 提示（不是我们发明的措辞）
                     scan to if (continuation) built + continueHint else built
