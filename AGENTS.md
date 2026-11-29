@@ -105,6 +105,7 @@ node tools/fixture/capture.mjs --out fixtures/expected/<ID>.json
 | **第三方依赖与许可审计（2026-11-26 快照，只读）**：用了哪些库、许可义务、缺 LICENSE/NOTICE | [docs/dev/third-party-audit.md](docs/dev/third-party-audit.md) |
 | **群聊（P2-1）方案草稿**（夹具已录、代码未动） | [docs/plan-group-chat.md](docs/plan-group-chat.md) |
 | **2026-11-30 需求批（15 条）分析与批次**（R1–R8，含事实核查） | [docs/plan-req-2026-11-30.md](docs/plan-req-2026-11-30.md) |
+| **世界书三级覆盖（R3）设计稿**（书级+条目级、会话/卡/全局） | [docs/plan-worldbook-config.md](docs/plan-worldbook-config.md) |
 | **消息分页（B6）设计与实施**（S1/S2/S3 全部交付并验收） | [docs/plan-message-paging.md](docs/plan-message-paging.md) |
 | **`ChatViewModel` 拆分**（B0…B5-4 **全部交付**，棘轮 3265 / 469） | [docs/plan-chatviewmodel-split.md](docs/plan-chatviewmodel-split.md) |
 | **聊天列表重构：技术审查 + 批次设计**（P0–P3 已交付；P4 只剩删除/撤回位移动画） | [docs/plan-chat-list-flash-r2.md](docs/plan-chat-list-flash-r2.md) |
