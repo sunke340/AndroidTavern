@@ -2588,6 +2588,28 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ChatMessage(ChatRole.System, "[Continue your last message without repeating its original content.]")
 
     /**
+     * 生成用的历史：**从库里读全量**，不从界面那份 `rows` 拼 —— `rows` 以后只装"最近 N 条 + 翻过的页"，
+     * 而提示词与世界书扫描（`PromptBuilder` 无上下文预算、扫描深度 1000）要的是整场对话。
+     *
+     * 调用点必须在 append 之后（本轮用户消息此时才在库里）。语义与旧实现逐字等价：`rows` 的正文
+     * 本来就来自这一列，保存失败时两边都不动（见 `planEffects`）；`is_system` 与界面一样归成 Assistant。
+     *
+     * @param excludeDbId 重新生成时被改写那一行的 id（原版语义"当作它还没生成过"）。用 `dbId`
+     *   而不是 `uiKey`：这里没有界面行可认。null = 不排除。
+     */
+    private suspend fun loadPromptHistory(sessionId: String, excludeDbId: Long?): List<ChatMessage> =
+        withContext(Dispatchers.IO) {
+            chatRepository.messages(sessionId)
+                .filterNot { excludeDbId != null && it.id == excludeDbId }
+                .map { message ->
+                    ChatMessage(
+                        role = if (message.isUser) ChatRole.User else ChatRole.Assistant,
+                        content = message.content,
+                    )
+                }
+        }
+
+    /**
      * 真正发一次请求。三条路共用：`send()`（新用户消息）、`continueLast()`（落新气泡）、
      * `regenerateLast()`（**就地改写**最后一条）。
      *
@@ -2597,7 +2619,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * 各抄一份两百行会立刻分叉 —— 世界书、正则、思考强度改一处忘一处。
      */
     private fun beginCompletion(
-        /** 这一轮开始时的时间线（已含本轮的用户消息；重新生成时**含**被改写那一行）。 */
+        /**
+         * 这一轮开始时的时间线（已含本轮的用户消息；重新生成时**含**被改写那一行）。
+         * **只用于界面**：提示词历史从库里读，见 [loadPromptHistory]。
+         */
         rows: List<ChatRow>,
         userText: String?,
         /**
@@ -2686,11 +2711,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // 提示词只认**已提交**的正文（生成中的那一轮不在 rows 里，天然进不了历史）；
-        // 重新生成要把**被改写那一行**从历史里去掉（原版语义：当作它还没生成过）。
-        val history: List<ChatMessage> = rows
-            .filterNot { replace != null && it.uiKey == replace.uiKey }
-            .map { ChatMessage(it.role, it.content) }
         // 两张 HashMap（世界书计时状态 / 全局书条目）在主线程取值，后台只读快照 ——
         // 后台扫描因此不碰任何共享可变状态
         val scanState = worldInfoStates[sessionId] ?: LorebookScanState()
@@ -2736,6 +2756,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val worldInfo: LorebookScanResult
             val messages: List<ChatMessage>
             try {
+                // 历史**从库里读**，不再从界面上那份 `rows` 拼：两者在"已提交"这件事上等价，
+                // 但 `rows` 以后会变成"只加载最近 N 条"的窗口（B6），提示词不能跟着窗口走。
+                // 位置也有讲究：必须在上面那次 append 之后 —— 本轮的用户消息此时才在库里。
+                val history = loadPromptHistory(sessionId, excludeDbId = replace?.dbId)
                 val prepared = withContext(Dispatchers.Default) {
                     val scan = scanWorldInfo(characterCard, snapshot, history, scanState, globalEntries)
                     val built = PromptBuilder().build(
