@@ -2061,8 +2061,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val started = SystemClock.elapsedRealtime()
             val books = withContext(Dispatchers.IO) { worldBookRepository.list() }
             val listMs = SystemClock.elapsedRealtime() - started
+            // **所有书都解析**，不只全局开着的那几本：会话/卡层可以把一本全局关掉的书单独打开
+            // （三级覆盖）；解析成本在一次启动/导入后承担，扫描时才不用碰 IO。
             val entries = withContext(Dispatchers.IO) {
-                books.filter { it.enabled }.mapNotNull { ref ->
+                books.mapNotNull { ref ->
                     worldBookRepository.load(ref.name)?.let { book ->
                         val disabled = worldBookRepository.disabledEntries(ref.name)
                         val forced = worldBookRepository.forcedEntries(ref.name)
@@ -2621,6 +2623,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             forcedUids = snapshot.bookForced,
             globalBooks = snapshot.worldBooks.map { GlobalBook(it.name, it.enabled) },
             onlyBookNames = snapshot.effectiveWorldBookNames,
+            sessionBookOverrides = snapshot.config.sessionOverride.bookOverrides.orEmpty(),
+            cardBookOverrides = snapshot.config.cardOverride.bookOverrides.orEmpty(),
             globalEntriesByBook = globalEntriesByBook,
             charName = card.name,
             userName = snapshot.effectiveUserName,

@@ -1,6 +1,7 @@
 package app.tavern.data.config.impl
 
 import android.content.Context
+import app.tavern.core.model.BookOverride
 import app.tavern.core.model.ConfigOverride
 import app.tavern.data.config.ConfigOverrideRepository
 
@@ -24,6 +25,7 @@ class PreferencesConfigOverrideRepository(context: Context) : ConfigOverrideRepo
         var effort: String? = null
         var preset: String? = null
         var books: Set<String>? = null
+        var bookOverrides: Map<String, BookOverride>? = null
         var regex: Set<String>? = null
         var greeting: Int? = null
         var builtin: Set<String>? = null
@@ -49,6 +51,7 @@ class PreferencesConfigOverrideRepository(context: Context) : ConfigOverrideRepo
                 KEY_PRESET -> preset = value.ifBlank { null }
                 // 空串 = 显式空集（"全都不要"），null 才是跟随
                 KEY_BOOKS -> books = value.split(SEP).filter { it.isNotEmpty() }.toSet()
+                KEY_BOOK_OVERRIDES -> bookOverrides = decodeBookOverrides(value)
                 KEY_REGEX -> regex = value.split(SEP).filter { it.isNotEmpty() }.toSet()
                 KEY_GREETING -> greeting = value.toIntOrNull()
                 KEY_PERSONA -> persona = value.ifBlank { null }
@@ -71,6 +74,7 @@ class PreferencesConfigOverrideRepository(context: Context) : ConfigOverrideRepo
             reasoningEffort = effort,
             presetName = preset,
             worldBookNames = books,
+            bookOverrides = bookOverrides,
             regexIds = regex,
             builtinDisabled = builtin,
             greetingIndex = greeting,
@@ -101,6 +105,9 @@ class PreferencesConfigOverrideRepository(context: Context) : ConfigOverrideRepo
             // 空集要写出来（"=空"），否则读回来就变成"跟随"了
             value.worldBookNames?.let {
                 append(KEY_BOOKS).append('=').append(it.joinToString(SEP)).append('\n')
+            }
+            value.bookOverrides?.takeIf { it.isNotEmpty() }?.let {
+                append(KEY_BOOK_OVERRIDES).append('=').append(encodeBookOverrides(it)).append('\n')
             }
             value.regexIds?.let {
                 append(KEY_REGEX).append('=').append(it.joinToString(SEP)).append('\n')
@@ -144,6 +151,7 @@ class PreferencesConfigOverrideRepository(context: Context) : ConfigOverrideRepo
         const val KEY_EFFORT = "effort"
         const val KEY_PRESET = "preset"
         const val KEY_BOOKS = "books"
+        const val KEY_BOOK_OVERRIDES = "book_overrides"
         const val KEY_REGEX = "regex"
         const val KEY_PERSONA = "persona"
         const val KEY_AN_TEXT = "an_text"
@@ -159,5 +167,57 @@ class PreferencesConfigOverrideRepository(context: Context) : ConfigOverrideRepo
         const val KEY_FREQ_PENALTY = "frequency_penalty"
         const val KEY_PRESENCE_PENALTY = "presence_penalty"
         const val KEY_BUBBLE_FONT_SIZE = "bubble_font_size"
+
+        /**
+         * 书覆盖的字段分隔符（记录之间用 [SEP]）。
+         * 记录形如 `书名␞enabled␞uid:1,uid:0`；`enabled` 空串 = 跟随。
+         */
+        const val FIELD = "\u001E"
+    }
+
+    /**
+     * 编码格式故意保持"一行一条 key=value"的整体约定：值里再套两层时用 [FIELD] 和逗号。
+     * 书名的可靠边界是 [FIELD]/[SEP]（文件名里不会出现控制字符），所以不再转义。
+     */
+    private fun encodeBookOverrides(map: Map<String, BookOverride>): String =
+        map.entries.joinToString(SEP) { (name, override) ->
+            val enabled = when (override.enabled) {
+                true -> "1"
+                false -> "0"
+                null -> ""
+            }
+            val entries = override.entries.entries.joinToString(",") { (uid, on) ->
+                "$uid:${if (on) 1 else 0}"
+            }
+            name + FIELD + enabled + FIELD + entries
+        }
+
+    private fun decodeBookOverrides(raw: String): Map<String, BookOverride>? {
+        if (raw.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<String, BookOverride>()
+        raw.split(SEP).forEach { record ->
+            if (record.isEmpty()) return@forEach
+            val parts = record.split(FIELD)
+            val name = parts.getOrNull(0)?.takeIf { it.isNotEmpty() } ?: return@forEach
+            val enabled = when (parts.getOrNull(1)) {
+                "1" -> true
+                "0" -> false
+                else -> null
+            }
+            val entries = parts.getOrNull(2).orEmpty()
+                .split(',')
+                .filter { it.isNotEmpty() }
+                .mapNotNull { pair ->
+                    val at = pair.indexOf(':')
+                    if (at <= 0) return@mapNotNull null
+                    val uid = pair.substring(0, at).toIntOrNull() ?: return@mapNotNull null
+                    val on = pair.substring(at + 1) == "1"
+                    uid to on
+                }
+                .toMap()
+            result[name] = BookOverride(enabled = enabled, entries = entries)
+        }
+        // 空 map 等价于"这一层没有覆盖"，读回来归一成 null，避免每层都存一行空值
+        return result.ifEmpty { null }
     }
 }

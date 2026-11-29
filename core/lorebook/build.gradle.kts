@@ -1,6 +1,7 @@
 plugins {
     kotlin("jvm")
-    // 纯逻辑模块：对外 API 只有本模块自己的类型，所以不需要 java-library 的 api 传播
+    // 公开 API 里出现 `BookOverride`（:core:model），要用 api 传播给上层
+    `java-library`
 }
 
 kotlin {
@@ -8,6 +9,9 @@ kotlin {
 }
 
 dependencies {
+    // api：`WorldInfoInputs.sessionBookOverrides` 的键值类型来自 :core:model
+    api(project(":core:model"))
+
     testImplementation(kotlin("test-junit5"))
     testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0")
     testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.11.4")

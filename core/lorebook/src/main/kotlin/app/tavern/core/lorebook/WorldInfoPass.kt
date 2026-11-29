@@ -1,5 +1,7 @@
 package app.tavern.core.lorebook
 
+import app.tavern.core.model.BookOverride
+import app.tavern.core.model.CARD_BOOK_KEY
 import kotlin.random.Random
 
 /**
@@ -22,6 +24,10 @@ public data class WorldInfoInputs(
     public val forcedUids: Set<Int> = emptySet(),
     /** 全局书：名字 + 它自己的启用开关。 */
     public val globalBooks: List<GlobalBook> = emptyList(),
+    /** 会话层书覆盖（R3）：书名 / `@card` → 书级 + 条目级。 */
+    public val sessionBookOverrides: Map<String, BookOverride> = emptyMap(),
+    /** 卡层书覆盖（R3）。内嵌书的键是 `@card`。 */
+    public val cardBookOverrides: Map<String, BookOverride> = emptyMap(),
     /** 三级继承的"这场对话带哪些全局书"：null = 按每本书自己的开关；空集 = 一本都不带。 */
     public val onlyBookNames: Set<String>? = null,
     /** 全局书的条目（调用方按书读好，这里只按名字取）。 */
@@ -69,12 +75,37 @@ public const val DEFAULT_MAX_CONTEXT: Int = 3795
  * 概率条目会消耗 [WorldInfoInputs.random]；抽号次数与顺序与实现绑定，改这里要重录夹具。
  */
 public fun scanWorldInfo(inputs: WorldInfoInputs): LorebookScanResult {
-    val cardEntries = inputs.cardEntries
-        .filter { it.uid !in inputs.disabledUids }
-        .map { if (it.uid in inputs.forcedUids) it.withDisabled(false) else it }
-    val globalEntries = inputs.globalBooks
-        .filter { book -> inputs.onlyBookNames?.let { book.name in it } ?: book.enabled }
-        .flatMap { inputs.globalEntriesByBook[it.name].orEmpty() }
+    // 内嵌书：书级开关（会话 > 卡 > 默认 true）+ 条目级（会话 > 卡 > 旧 CardBookOverride > 文件）。
+    val cardLayers = BookLayers(
+        session = inputs.sessionBookOverrides[CARD_BOOK_KEY],
+        card = inputs.cardBookOverrides[CARD_BOOK_KEY],
+    )
+    val cardEntries = if (!cardLayers.enabled(fallback = true)) {
+        emptyList()
+    } else {
+        inputs.cardEntries.mapNotNull { entry ->
+            val legacy = when {
+                entry.uid in inputs.forcedUids -> true
+                entry.uid in inputs.disabledUids -> false
+                else -> !entry.disabled
+            }
+            if (cardLayers.entry(entry.uid, legacy)) entry.withDisabled(false) else null
+        }
+    }
+    // 全局书：书级 = 显式覆盖 > 选择集合 > 书自身开关；条目级 = 会话 > 卡 > 文件/全局覆盖。
+    val globalEntries = inputs.globalBooks.flatMap { book ->
+        val layers = BookLayers(
+            session = inputs.sessionBookOverrides[book.name],
+            card = inputs.cardBookOverrides[book.name],
+        )
+        if (!globalBookEnabled(book.name, layers, inputs.onlyBookNames, book.enabled)) {
+            emptyList()
+        } else {
+            inputs.globalEntriesByBook[book.name].orEmpty().mapNotNull { entry ->
+                if (layers.entry(entry.uid, !entry.disabled)) entry.withDisabled(false) else null
+            }
+        }
+    }
     val entries = cardEntries + globalEntries
     if (entries.isEmpty()) return LorebookScanResult()
 

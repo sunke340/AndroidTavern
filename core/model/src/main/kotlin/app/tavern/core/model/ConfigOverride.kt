@@ -28,6 +28,14 @@ public data class ConfigOverride(
      */
     public val worldBookNames: Set<String>? = null,
     /**
+     * 世界书的书级 + 条目级覆盖（R3，2026-11-30）。键 = 全局书名 / [CARD_BOOK_KEY]；
+     * null = 这一层没有任何覆盖。map 里没有的书 / 条目 = 跟随下一层。
+     *
+     * 与 [worldBookNames] 的关系：`worldBookNames` 是旧的"选哪几本"（null = 跟随）；
+     * 两者同时存在时，`bookOverrides[名字].enabled` 优先。新界面只写这里。
+     */
+    public val bookOverrides: Map<String, BookOverride>? = null,
+    /**
      * 哪些正则脚本参与：null = 跟随（全部启用）；空集 = 全部关掉。
      * 元素是脚本的稳定 id（`RegexScript` 的 name，导入时保证唯一）。
      */
@@ -78,7 +86,7 @@ public data class ConfigOverride(
         get() = profileId == null && reasoningEffort == null && presetName == null &&
             personaId == null && authorNote == null && authorNoteDepth == null &&
             authorNoteRole == null && authorNoteInterval == null && authorNotePosition == null &&
-            worldBookNames == null && regexIds == null && builtinDisabled == null &&
+            worldBookNames == null && bookOverrides == null && regexIds == null && builtinDisabled == null &&
             bubbleFontSize == null &&
             temperature == null && maxTokens == null && topP == null &&
             frequencyPenalty == null && presencePenalty == null &&

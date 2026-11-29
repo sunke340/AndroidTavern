@@ -7,7 +7,7 @@
 # B5-0（2026-11-28）之后有两个目标文件：状态类型搬去 ChatState.kt 了，
 # 只盯 ChatViewModel 的话，"搬到 State 文件里继续长"就能绕过门禁。
 
-app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3272 public_fun=122 state_update=148
+app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3276 public_fun=122 state_update=148
 app/src/main/kotlin/app/tavern/ChatState.kt nonblank=483 public_fun=0 state_update=0
 
 # B5-4（2026-11-29）：GenState 分组（行 / 流式 / 揭示 / 提示 7 个字段），**B5 全组收尾**。
@@ -56,3 +56,7 @@ app/src/main/kotlin/app/tavern/ChatState.kt nonblank=483 public_fun=0 state_upda
 #   档案草稿读写 contextText/contextLength）、State +14（字段 + 两个生效值 getter + 两个 import）。
 #   这是"预算真的接对了地方"的成本，不是脚手架：世界书预算与（R8 的）历史裁剪都读
 #   `effectivePromptBudgetTokens`，集中在这里比散在 VM 各调用点好。
+
+# R3 世界书三级（2026-11-30）：VM +4 —— scanWorldInfo 多传会话/卡两层书覆盖，
+#   以及 refreshWorldBooks 改成"所有书都解析"（否则被全局关掉的书无法被会话层重新打开）。
+#   规则本身在 core/lorebook 的 BookLayers，VM 只做接线。
