@@ -627,7 +627,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private val cardCreator = CardCreator(contentResolver, cardRepository)
+    private val cardCreator = CardCreator(getApplication<Application>().contentResolver, cardRepository)
 
     /** 从零新建角色卡（R7）：图片转换与落盘在 [CardCreator]，这里只管状态与导航。 */
     fun createCardFromImage(uri: Uri) {
@@ -2342,7 +2342,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             runCatching {
-                contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) }
+                getApplication<Application>().contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) }
                     ?: error("写不进去")
             }.onSuccess {
                 AppLog.i("wi", "导出世界书 $name（${text.length} 字）")
