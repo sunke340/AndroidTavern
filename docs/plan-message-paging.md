@@ -1,6 +1,7 @@
 # 消息分页（B6）技术设计
 
-> 状态：**S1 已实施**（`e939f4d`，修 CI 红后 `47fb653`；tag `apk-m242`）；**S2 / S3 未做**。本文是设计稿，不是验收记录。
+> 状态：**S1 / S2 已实施**（S1：`47fb653` / tag `apk-m242`；S2：`daf4676` + 修 `bb8e59a` / tag `apk-m244`）；
+> **S3 未做**。本文是设计稿 + 实施记录，**不是验收记录**。
 >
 > S1 的四个值（2026-11-29）：commit `47fb653`｜tag `apk-m242`｜sha256
 > `4516c01748dbaf8cabf69a754a540eba7c29f08acb26c31cb40c90237c77a9b5`（本机复算一致）｜
@@ -18,10 +19,10 @@
 2. **D4 仍是推断，不是已保证**：能确认的只有"新页插到 `rows` 头部 = `displayRows.asReversed()` 的尾部、
    已有项的下标与 key 都不变"；Compose 在 `reverseLayout` 下到底按 item 还是按内容高度锚定，
    **没读源码验证**。所以：真机先验，证伪再上兜底，别提前写补偿。
-3. **§8.1 的触发方式原先写错了**：`derivedStateOf` 只适合算条件，副作用必须落 `LaunchedEffect` /
-   `snapshotFlow`。S2 的正确形态是 —— `derivedStateOf` 算 `nearTop`，`LaunchedEffect(nearTop, rows.size,
-   hasMore)` 里调加载（`rows.size` 变化让"连续翻页"和"失败后重试"都能重新触发），VM 再用
-   `historyLoading` 兜一层防重入。
+3. **§8.1 的触发方式原先写错了**：`derivedStateOf` 只适合算条件，副作用必须落 `LaunchedEffect`。
+   S2 按这个形态落地：`derivedStateOf` 算 `nearHistoryTop`，`LaunchedEffect(nearHistoryTop, rows.size,
+   hasMore)` 里调加载（`rows.size` 变化让"连续翻页"与"加载完继续"都能重新触发），VM 用
+   `historyLoading` 兜一层防重入、按 `dbId` 去重。
 4. **§5 第 5 条（切会话）的范围要扩大**：旧 paging job 落地时除了 `rows`，还会写
    `historyLoading` / `historyHasMore`。**三个字段都要按 `st.sessionId == sessionId` 门住** ——
    只保护列表的话，新会话会卡在"加载中"或"没有更多"。
@@ -84,7 +85,7 @@
 | 步 | 做什么 | 怎么验 | 回退 |
 |---|---|---|---|
 | **S1** ✅ `e939f4d` | 生成路径的历史来源从 `rows` 换成 `loadPromptHistory()`（DB 全量，排除被重生成那一行改用 `dbId`）。**不动分页** | 请求预览与旧版逐字相同：发送 / 重新生成 / 继续 / 世界书命中（同一会话同一条消息） | 一个 commit（`git revert e939f4d`） |
-| **S2** | 数据层分页 API + 首屏 50 + 上滑加载 + `GenState` 四个新字段 + 界面触发；同一批把 D7 的会话级事实接上 | 300+ 条会话：首屏、上滑、不跳、撤回/删除/重生成/切会话 | 一个 commit |
+| **S2** ✅ `daf4676` + `bb8e59a` | 数据层分页 API（`messagePage` / `firstMessageId` / `hasUserMessage`）+ 首屏 50 + 上滑加载 + `GenState` 四个新字段 + 会话级开场白判据 | 300+ 条会话：首屏、上滑不跳、撤回/删除/重生成/切会话 | `git revert bb8e59a daf4676` |
 | **S3** | 收尾：失败重试与提示、debug 自检日志、兼容矩阵与状态页 | 断网下上滑（不崩、可重试）；日志里 `paged=… cursor=… hasMore=…` | 一个 commit |
 
 **S1 必须先做**：它把"时间线必须是全量"这条隐含依赖拆掉；有了它，S2 才只是"显示变少"，而不是"提示词跟着变少"。
@@ -239,6 +240,40 @@ job = viewModelScope.launch {
 6. **重新生成 / 继续 / 切 swipe**：与分页前行为一致；
 7. **导出**：内容仍然是全部（不是 50 条）；
 8. 断网（飞行模式）下上滑：不崩、给提示、恢复网络后能再加载。
+
+## 10.5 S2 实施记录（2026-11-29，`daf4676` + 修 `bb8e59a`）
+
+**S2 的四个值**：commit `bb8e59a`｜tag `apk-m244`｜sha256
+`5051f0d7e39053f9057a6b51a63ee9e92449454fa069752b75d01c03a2f61137`（本机复算一致）｜
+`BUILD_ID` = `bb8e59ad0006de5965b32c78ee03531000eb02b8`（`classes17.dex`）；签名 `55:E0:C6:…:0B:E7` 一致。
+（`apk-m243` 是同一个提交先用过的号，因 release 撞名废掉，见文末"出包事故"。）
+
+
+**落地形态**（与上面设计的差异都是"照代码说话"）：
+
+| 处 | 实际做法 |
+|---|---|
+| 数据层 | `messagePage` / `firstMessageId` / `hasUserMessage` 三个方法；SQL 就是 §6 的形状，`limit+1` 探测 |
+| 首屏 | `openSessionInternal` 里 `messagePage(id, HistoryPageSize, null)`，`HistoryPageSize = 50` |
+| 上滑 | `loadOlderHistory()`：游标现取 `rows` 头部 `dbId`；切会话时整页丢弃，`rows` / `historyLoading` / `historyHasMore` 三个字段都按 sessionId 门住 |
+| 触发 | `derivedStateOf` 算 `nearHistoryTop`；`LaunchedEffect(nearHistoryTop, rows.size, hasMore)` 调加载 |
+| 指示 | `historyLoading` 时在列表**末尾**（视觉最上方）加一个 `读取中…` 的 item，读完即消失 |
+| 开场白 | `canSwitchGreeting` / `isGreetingMessage` 用 `sessionHasUserMessage` + `firstMessageId`；`selectGreeting` 不再整场读 |
+| 会话级事实 | 打开会话时查一次；发送用户消息置 `true`；删除 / 撤回后重算 `hasUserMessage` 与 `firstMessageId` |
+
+**S2 自己引入过一条回归（已修）**：`ChatScreen` 那条"新消息进列表就回底"的 effect 原来以
+`state.gen.rows.size` 为 key —— 分页补页也会改 size，于是"用户正翻历史 + 回复还在流式"时会被拽回底部。
+改成以 `rows.lastOrNull()?.uiKey` 为 key（尾部有新行才回底）。**这类 bug 编译期看不出来**，
+只能靠"分页改了哪些 width/size 敏感的 effect"逐条过。
+
+**出包事故（记一笔）**：S2 第一次打的 tag 是 `apk-m243`（指向 `daf4676`），CI 绿、release 已建；
+补了回底 effect 的修复后**把同一个 tag 挪到新提交**再推 —— tag run 里
+`softprops/action-gh-release` 报 `Too many retries.`（release 对象已存在），留下一个**空 release**。
+改用新 tag `apk-m244` 才正常出包。教训：**别复用已发布过的 tag 名改指向**，要么起新号，
+要么先在网页上删掉旧 release。
+
+**仍未验证**：D4（反排列表向上加载到底跳不跳）—— 真机清单见 [status.md](dev/status.md)；
+`data` 层没有自动化测试（SQL 只做过 sqlite3 边界实测与 review）。
 
 ## 11. 预算、风险、不做的事
 

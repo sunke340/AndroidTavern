@@ -1420,3 +1420,18 @@ B5-3 把 10 个配置字段搬进 `ConfigState`，UI 侧的替换规则是 `stat
   **搜字段名本身**，逐条判断接收者是不是那个类型。
 - **"7 个 check 全绿"不等于"能编"**：纯 JVM 那个 job 只编 `core`/`data`，`:app` 的红要等
   build job 才现形。括号/引号配平扫描能挡住"少个右括号"，挡不住"少改一处引用"。
+
+## 改过的 tag 名不要复用：release 对象还在，出包会卡在"Too many retries"（2026-11-29）
+
+B5-3 / B6-S2 都遇到过"打完 tag 才发现这次提交要修"。前几次的做法是 `git tag -d` + 删远端 tag
+再打到新提交 —— **B5-3 那次能成**（`apk-m240`），因为失败的那一版**没有产物**、tag run 也没建成 release。
+
+B6-S2 那次不一样：第一次的 `apk-m243` **CI 已经绿、release 也建好了**，之后把同一个 tag 挪到修复提交再推，
+tag run 的 `公开 APK（回退点 tag）` 步骤报 `Too many retries.`（`softprops/action-gh-release` 撞上已存在的
+release），最后留下一个**空 release**（没有 asset）。拿它当回退点会拿到 404。
+
+判据与做法：
+
+- 只在**这次 tag 从来没建成 release**（tag run 在出包步骤之前就红了）时才能挪 tag；
+- 只要 release 已经出现过，**就换新号**（`apk-mNNN+1`），别动旧 tag；
+- 真要清理，得在网页上把旧 release 删掉（本机没有能删 release 的凭据）。
