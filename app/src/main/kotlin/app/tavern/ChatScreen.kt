@@ -1584,12 +1584,12 @@ private fun ChatInputBar(
                         viewModel.stop()
                     },
                     modifier = Modifier
-                        // 收起态（extraHeight = 0）按钮在胶囊里**正中**；展开时按多出来的那半行下移，
-                        // 回到"贴底 6dp"（胶囊下沿不动是展开动画定的，别改）。位移跟 extraHeight
-                        // 同一条动画，所以展开/收起途中按钮不会跳。
-                        .align(Alignment.CenterEnd)
-                        .offset(y = (extraHeight / 2 - 2.dp).coerceAtLeast(0.dp))
-                        .padding(end = 6.dp),
+                        // 收起态（一行、无字）`CenterEnd`：按钮在胶囊里正中；胶囊高度哪怕改字号也只是
+                        // 上下各让出一半，不需要任何公式。展开态回到 `BottomEnd` + 6dp：多行输入时
+                        // 高度是文字撑出来的，按钮必须钉住**下沿**，不能跟着中线漂（2026-11-30 报的
+                        // "行数变多位置就不对"就是按半行高度算位移导致的）。
+                        .align(if (expanded) Alignment.BottomEnd else Alignment.CenterEnd)
+                        .padding(end = 6.dp, bottom = if (expanded) 6.dp else 0.dp),
                 )
 
                 // 左下模型钮：展开后出现（淡入 + 放大），位置固定
