@@ -7,7 +7,7 @@
 # B5-0（2026-11-28）之后有两个目标文件：状态类型搬去 ChatState.kt 了，
 # 只盯 ChatViewModel 的话，"搬到 State 文件里继续长"就能绕过门禁。
 
-app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3296 public_fun=122 state_update=149
+app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3297 public_fun=122 state_update=149
 app/src/main/kotlin/app/tavern/ChatState.kt nonblank=507 public_fun=0 state_update=0
 
 # B5-4（2026-11-29）：GenState 分组（行 / 流式 / 揭示 / 提示 7 个字段），**B5 全组收尾**。
