@@ -5,7 +5,7 @@
 > [app/AGENTS.md](../../app/AGENTS.md)，进度看 [compat-matrix.md](../compat-matrix.md)，
 > 决策看 [docs/adr/](../adr/)，界面叫什么看 [ui-map.md](../ui-map.md)，
 > 必须成立什么看 [ui-invariants.md](../ui-invariants.md)，**接手先读接手卡**
-> [2026-11-29-after-m238.md](../handoff/2026-11-29-after-m238.md)。
+> [2026-11-29-after-b6.md](../handoff/2026-11-29-after-b6.md)。
 > 与 AGENTS.md 冲突时**以 AGENTS.md 为准**；这里不是规范，别当硬性要求引用。
 
 ## 当前基线
@@ -18,7 +18,7 @@
 | 真机回执 | `apk-m239`（B5-2b 四条下钻）、`apk-m241`（B5-4 五条流式）已通过。**B6-S1/S2 都验过**（2026-11-29）：320 条会话里只由第 1 条触发的世界书条目成功激活（全量历史）；**分页动作（含 D4「上滑不跳」）用户回执通过**。S3 的三处收尾**未单独出包、未真机验** |
 | CI | 铁律（含文档相对链接、UI 词表）/ 纯 JVM 单测 / debug APK 三 job |
 | 本机测试 | `tools/test-core.sh` **10 模块 187 条**（`data` 的 4 条本机无 SDK，SKIP，由 CI 跑） |
-| 尺寸棘轮 | `ChatViewModel.kt` 非空行 **3138** / `ChatState.kt` **453**（B5 收尾后重定基线，见 `tools/viewmodel-budget.txt`） |
+| 尺寸棘轮 | `ChatViewModel.kt` 非空行 **3265** / `ChatState.kt` **469**（B6 收尾后，见 `tools/viewmodel-budget.txt`） |
 | 规模 | `app` 52 个 kt；`data` 22 个 kt；`core` 40 main + 42 test；`feature/` 仍是空目录；DB **v4** |
 | 夹具 | `fixtures/expected/` **36 份** |
 | 工具链 | Kotlin 2.1.20 / AGP 8.7.3 / Compose BOM 2024.12.01（=1.7.6）/ minSdk 26 / targetSdk 35 |
@@ -80,7 +80,7 @@ S1 只换了"历史从哪来"（提示词应当逐字不变）；S2 才是**首�
 
 - **本机编不了 `:app`**：缺 import / 作用域错只能 CI 抓（v181–v187 共废 5 次；B5 各批有没有一次过没记）。
   所以每批必须小，diff 越小定位越快。
-- **B5 各批没有真机回执**：行为应当不变（纯字段归属），但"应当"不是证据；上面那份清单是补这一刀的最小代价。
+- **B5 的回执不全**：`m239`（B5-2b）与 `m241`（B5-4，含 m240 的改动）验过；`m240` 自己的五条没有逐条回执。
 - 打印期"动作行/版本条只占位不显示"是**布局改动**："打完那一刻不跳"只在纸面上成立过，仍需真机确认。
 - 顶层确认框的底片靠页面登记（`PageGlass`），转场期间谁最后登记没验过。
 - `launchMode=singleTask` 改的是返回栈行为，只在分享路径上验过。
