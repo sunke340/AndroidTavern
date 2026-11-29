@@ -236,16 +236,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             _state.update {
                 it.copy(
-                    baseUrl = active?.baseUrl ?: saved.baseUrl,
-                    apiKey = activeKey.ifBlank { saved.apiKey },
-                    model = active?.model ?: saved.model,
+                    config = it.config.copy(
+                        baseUrl = active?.baseUrl ?: saved.baseUrl,
+                        apiKey = activeKey.ifBlank { saved.apiKey },
+                        model = active?.model ?: saved.model,
+                        temperatureText = saved.temperature.toString(),
+                        maxTokensText = saved.maxTokens.toString(),
+                        topPText = saved.topP?.toString().orEmpty(),
+                        frequencyPenaltyText = saved.frequencyPenalty?.toString().orEmpty(),
+                        presencePenaltyText = saved.presencePenalty?.toString().orEmpty(),
+                    ),
                     profiles = profiles,
                     activeProfileId = active?.id,
-                    temperatureText = saved.temperature.toString(),
-                    topPText = saved.topP?.toString().orEmpty(),
-                    frequencyPenaltyText = saved.frequencyPenalty?.toString().orEmpty(),
-                    presencePenaltyText = saved.presencePenalty?.toString().orEmpty(),
-                    maxTokensText = saved.maxTokens.toString(),
                     // 外观已经由 applyAppearanceSync 摆好；这里以同一份偏好再写一次（幂等），
                     // 免得"预读"和"正式读"哪天不一致。
                     messageStyle = runCatching { MessageStyle.valueOf(saved.messageStyle) }
@@ -261,8 +263,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         .getOrDefault(NavAnimation.Slide),
                     visualEffects = runCatching { VisualEffects.valueOf(saved.visualEffects) }
                         .getOrDefault(VisualEffects.Off),
-                    bubbleFontSize = saved.bubbleFontSize ?: DefaultBubbleFontSize,
-                )
+                    bubbleFontSize = saved.bubbleFontSize ?: DefaultBubbleFontSize)
             }
 
             // 首屏会话是先于档案打开的（会话列表不等 Key 解密），那一趟拿不到档案表，
@@ -344,7 +345,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching { configOverrides.load(ConfigOverrideRepository.card(cardId)) }
                     .getOrDefault(ConfigOverride())
             }
-            _state.update { it.copy(cardOverride = stored) }
+            _state.update { it.copy(config = it.config.copy(cardOverride = stored)) }
             loadDetail(cardId)
         }
     }
@@ -786,6 +787,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         _state.update {
             it.copy(
+                // 三级继承里属于"这个会话"的那两层：会话级覆盖 + 它的卡的覆盖
+                config = it.config.copy(sessionOverride = sessionConfig, cardOverride = cardConfig),
                 sessionId = id,
                 cardId = session.cardId,
                 cardName = loadedCard?.name?.ifBlank { session.cardName } ?: session.cardName,
@@ -809,8 +812,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 cardMessageStyle = cardStyle,
                 bookDisabled = bookOverride.off,
                 bookForced = bookOverride.forcedOn,
-                sessionOverride = sessionConfig,
-                cardOverride = cardConfig,
                 greetings = loadedCard?.let { greetingsOf(it) }.orEmpty(),
                 lastSwipes = swipes,
                 lastSwipeId = swipeId,
@@ -838,8 +839,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val target = overrideId?.let { wanted -> snapshot.profiles.firstOrNull { it.id == wanted } }
         val fallback = snapshot.profiles.firstOrNull { it.isDefault }
         val profile = target ?: fallback ?: return
-        val key = if (profile.id == snapshot.activeProfileId && snapshot.apiKey.isNotBlank()) {
-            snapshot.apiKey
+        val key = if (profile.id == snapshot.activeProfileId && snapshot.config.apiKey.isNotBlank()) {
+            snapshot.config.apiKey
         } else {
             withContext(Dispatchers.IO) {
                 runCatching { profileRepository.apiKey(profile.id) }.getOrDefault("")
@@ -847,12 +848,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         _state.update {
             it.copy(
-                // 指定的档案没了：会话层回到"跟随"，别让界面显示一个不存在的档案
-                sessionOverride = if (target != null) it.sessionOverride
-                else it.sessionOverride.copy(profileId = null),
-                baseUrl = profile.baseUrl,
-                model = profile.model,
-                apiKey = key,
+                config = it.config.copy(
+                    baseUrl = profile.baseUrl,
+                    model = profile.model,
+                    apiKey = key,
+                    // 指定的档案没了：会话层回到"跟随"，别让界面显示一个不存在的档案
+                    sessionOverride = if (target != null) it.config.sessionOverride
+                    else it.config.sessionOverride.copy(profileId = null),
+                ),
             )
         }
     }
@@ -1012,7 +1015,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(greetingIndex = index) }
-            _state.update { it.copy(cardOverride = it.cardOverride.copy(greetingIndex = index)) }
+            _state.update { it.copy(config = it.config.copy(cardOverride = it.config.cardOverride.copy(greetingIndex = index))) }
             AppLog.i("config", "卡级默认开场白 card=${cardId.take(8)} index=$index")
             notify("这张卡新会话的默认开场白：第 ${index + 1} 条")
         }
@@ -1034,7 +1037,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun useSessionSampling(field: SamplingField, text: String) {
         val sessionId = _state.value.sessionId ?: return
-        val next = _state.value.sessionOverride.withSampling(field, text)
+        val next = _state.value.config.sessionOverride.withSampling(field, text)
         viewModelScope.launch {
             persistSessionConfig(sessionId) {
                 it.copy(
@@ -1047,12 +1050,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             _state.update {
                 it.copy(
-                    sessionOverride = it.sessionOverride.copy(
-                        temperature = next.temperature,
-                        maxTokens = next.maxTokens,
-                        topP = next.topP,
-                        frequencyPenalty = next.frequencyPenalty,
-                        presencePenalty = next.presencePenalty,
+                    config = it.config.copy(
+                        sessionOverride = it.config.sessionOverride.copy(
+                            temperature = next.temperature,
+                            maxTokens = next.maxTokens,
+                            topP = next.topP,
+                            frequencyPenalty = next.frequencyPenalty,
+                            presencePenalty = next.presencePenalty,
+                        ),
                     ),
                 )
             }
@@ -1062,7 +1067,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun useCardSampling(field: SamplingField, text: String) {
         val cardId = _state.value.nav.detailCardId ?: return
-        val next = _state.value.cardOverride.withSampling(field, text)
+        val next = _state.value.config.cardOverride.withSampling(field, text)
         viewModelScope.launch {
             persistCardConfig(cardId) {
                 it.copy(
@@ -1075,12 +1080,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             _state.update {
                 it.copy(
-                    cardOverride = it.cardOverride.copy(
-                        temperature = next.temperature,
-                        maxTokens = next.maxTokens,
-                        topP = next.topP,
-                        frequencyPenalty = next.frequencyPenalty,
-                        presencePenalty = next.presencePenalty,
+                    config = it.config.copy(
+                        cardOverride = it.config.cardOverride.copy(
+                            temperature = next.temperature,
+                            maxTokens = next.maxTokens,
+                            topP = next.topP,
+                            frequencyPenalty = next.frequencyPenalty,
+                            presencePenalty = next.presencePenalty,
+                        ),
                     ),
                 )
             }
@@ -1103,12 +1110,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             _state.update {
                 it.copy(
-                    sessionOverride = it.sessionOverride.copy(
-                        temperature = null,
-                        maxTokens = null,
-                        topP = null,
-                        frequencyPenalty = null,
-                        presencePenalty = null,
+                    config = it.config.copy(
+                        sessionOverride = it.config.sessionOverride.copy(
+                            temperature = null,
+                            maxTokens = null,
+                            topP = null,
+                            frequencyPenalty = null,
+                            presencePenalty = null,
+                        ),
                     ),
                 )
             }
@@ -1130,12 +1139,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             _state.update {
                 it.copy(
-                    cardOverride = it.cardOverride.copy(
-                        temperature = null,
-                        maxTokens = null,
-                        topP = null,
-                        frequencyPenalty = null,
-                        presencePenalty = null,
+                    config = it.config.copy(
+                        cardOverride = it.config.cardOverride.copy(
+                            temperature = null,
+                            maxTokens = null,
+                            topP = null,
+                            frequencyPenalty = null,
+                            presencePenalty = null,
+                        ),
                     ),
                 )
             }
@@ -1156,10 +1167,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             persistSessionConfig(sessionId) { it.copy(profileId = profileId) }
             _state.update {
                 it.copy(
-                    sessionOverride = it.sessionOverride.copy(profileId = profileId),
-                    baseUrl = profile.baseUrl,
-                    model = profile.model,
-                    apiKey = key,
+                    config = it.config.copy(
+                        sessionOverride = it.config.sessionOverride.copy(profileId = profileId),
+                        baseUrl = profile.baseUrl,
+                        model = profile.model,
+                        apiKey = key,
+                    ),
                 )
             }
             AppLog.i("config", "会话模型 id=$profileId model=${profile.model}")
@@ -1172,7 +1185,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             persistSessionConfig(sessionId) { it.copy(profileId = null) }
             val snapshot = _state.value
-            applySessionProfileOverride(snapshot.cardOverride.profileId)
+            applySessionProfileOverride(snapshot.config.cardOverride.profileId)
             AppLog.i("config", "会话模型回到跟随默认")
         }
     }
@@ -1183,7 +1196,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             persistSessionConfig(sessionId) { it.copy(reasoningEffort = effort) }
             _state.update {
-                it.copy(sessionOverride = it.sessionOverride.copy(reasoningEffort = effort))
+                it.copy(config = it.config.copy(sessionOverride = it.config.sessionOverride.copy(reasoningEffort = effort)))
             }
             AppLog.i("config", "会话思考强度=${effort ?: "跟随"}")
         }
@@ -1203,8 +1216,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val sessionId = _state.value.sessionId ?: return
         viewModelScope.launch {
             persistSessionConfig(sessionId) { it.copy(presetName = name) }
-            _state.update { it.copy(sessionOverride = it.sessionOverride.copy(presetName = name)) }
-            loadPresetIntoState(name ?: _state.value.cardOverride.presetName)
+            _state.update { it.copy(config = it.config.copy(sessionOverride = it.config.sessionOverride.copy(presetName = name))) }
+            loadPresetIntoState(name ?: _state.value.config.cardOverride.presetName)
             AppLog.i("config", "会话预设=${name ?: "跟随"}")
         }
     }
@@ -1214,7 +1227,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val sessionId = _state.value.sessionId ?: return
         viewModelScope.launch {
             persistSessionConfig(sessionId) { it.copy(worldBookNames = names) }
-            _state.update { it.copy(sessionOverride = it.sessionOverride.copy(worldBookNames = names)) }
+            _state.update { it.copy(config = it.config.copy(sessionOverride = it.config.sessionOverride.copy(worldBookNames = names))) }
             AppLog.i("config", "会话世界书=${names?.size ?: "跟随"} 本")
         }
     }
@@ -1226,9 +1239,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             persistSessionConfig(sessionId) { it.copy(regexIds = ids, builtinDisabled = builtin) }
             _state.update {
-                it.copy(
-                    sessionOverride = it.sessionOverride.copy(regexIds = ids, builtinDisabled = builtin),
-                )
+                it.copy(config = it.config.copy(sessionOverride = it.config.sessionOverride.copy(regexIds = ids, builtinDisabled = builtin)))
             }
             AppLog.i("config", "会话正则=${ids?.size ?: "跟随"} 内置关=${builtin?.size ?: "跟随"}")
         }
@@ -1239,7 +1250,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val sessionId = _state.value.sessionId ?: return
         viewModelScope.launch {
             persistSessionConfig(sessionId) { it.copy(builtinDisabled = disabled) }
-            _state.update { it.copy(sessionOverride = it.sessionOverride.copy(builtinDisabled = disabled)) }
+            _state.update { it.copy(config = it.config.copy(sessionOverride = it.config.sessionOverride.copy(builtinDisabled = disabled))) }
             AppLog.i("config", "会话内置正则=${disabled?.size ?: "跟随"} 项关掉")
         }
     }
@@ -1248,7 +1259,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val sessionId = _state.value.sessionId ?: return
         viewModelScope.launch {
             persistSessionConfig(sessionId) { it.copy(regexIds = ids) }
-            _state.update { it.copy(sessionOverride = it.sessionOverride.copy(regexIds = ids)) }
+            _state.update { it.copy(config = it.config.copy(sessionOverride = it.config.sessionOverride.copy(regexIds = ids))) }
             AppLog.i("config", "会话正则=${ids?.size ?: "跟随"} 条")
         }
     }
@@ -1274,9 +1285,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(profileId = profileId) }
-            _state.update { it.copy(cardOverride = it.cardOverride.copy(profileId = profileId)) }
+            _state.update { it.copy(config = it.config.copy(cardOverride = it.config.cardOverride.copy(profileId = profileId))) }
             val snapshot = _state.value
-            if (snapshot.sessionOverride.profileId == null) {
+            if (snapshot.config.sessionOverride.profileId == null) {
                 applySessionProfileOverride(profileId)
             }
             AppLog.i("config", "卡级模型 card=${cardId.take(8)} profile=${profileId ?: "跟随"}")
@@ -1288,7 +1299,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(reasoningEffort = effort) }
-            _state.update { it.copy(cardOverride = it.cardOverride.copy(reasoningEffort = effort)) }
+            _state.update { it.copy(config = it.config.copy(cardOverride = it.config.cardOverride.copy(reasoningEffort = effort))) }
             AppLog.i("config", "卡级思考强度 card=${cardId.take(8)} ${effort ?: "跟随"}")
         }
     }
@@ -1297,9 +1308,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(presetName = name) }
-            _state.update { it.copy(cardOverride = it.cardOverride.copy(presetName = name)) }
+            _state.update { it.copy(config = it.config.copy(cardOverride = it.config.cardOverride.copy(presetName = name))) }
             val snapshot = _state.value
-            if (snapshot.sessionOverride.presetName == null) loadPresetIntoState(name)
+            if (snapshot.config.sessionOverride.presetName == null) loadPresetIntoState(name)
             AppLog.i("config", "卡级预设 card=${cardId.take(8)} preset=${name ?: "跟随"}")
         }
     }
@@ -1347,7 +1358,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val sessionId = _state.value.sessionId ?: return
         viewModelScope.launch {
             persistSessionConfig(sessionId) { it.copy(personaId = id) }
-            _state.update { it.copy(sessionOverride = it.sessionOverride.copy(personaId = id)) }
+            _state.update { it.copy(config = it.config.copy(sessionOverride = it.config.sessionOverride.copy(personaId = id))) }
             AppLog.i("config", "会话人设=${id?.take(6) ?: "跟随"}")
         }
     }
@@ -1369,12 +1380,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             _state.update {
                 it.copy(
-                    sessionOverride = it.sessionOverride.copy(
-                        authorNote = text?.takeIf { t -> t.isNotBlank() },
-                        authorNoteDepth = depth,
-                        authorNoteRole = role,
-                        authorNoteInterval = interval,
-                        authorNotePosition = position,
+                    config = it.config.copy(
+                        sessionOverride = it.config.sessionOverride.copy(
+                            authorNote = text?.takeIf { t -> t.isNotBlank() },
+                            authorNoteDepth = depth,
+                            authorNoteRole = role,
+                            authorNoteInterval = interval,
+                            authorNotePosition = position,
+                        ),
                     ),
                 )
             }
@@ -1390,7 +1403,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(personaId = id) }
-            _state.update { it.copy(cardOverride = it.cardOverride.copy(personaId = id)) }
+            _state.update { it.copy(config = it.config.copy(cardOverride = it.config.cardOverride.copy(personaId = id))) }
             AppLog.i("config", "卡级人设 card=${cardId.take(8)} persona=${id?.take(6) ?: "跟随"}")
         }
     }
@@ -1399,7 +1412,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(worldBookNames = names) }
-            _state.update { it.copy(cardOverride = it.cardOverride.copy(worldBookNames = names)) }
+            _state.update { it.copy(config = it.config.copy(cardOverride = it.config.cardOverride.copy(worldBookNames = names))) }
             AppLog.i("config", "卡级世界书 card=${cardId.take(8)} ${names?.size ?: "跟随"} 本")
         }
     }
@@ -1410,7 +1423,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(regexIds = ids, builtinDisabled = builtin) }
             _state.update {
-                it.copy(cardOverride = it.cardOverride.copy(regexIds = ids, builtinDisabled = builtin))
+                it.copy(config = it.config.copy(cardOverride = it.config.cardOverride.copy(regexIds = ids, builtinDisabled = builtin)))
             }
             AppLog.i("config", "卡级正则 card=${cardId.take(8)}=${ids?.size ?: "跟随"} 内置关=${builtin?.size ?: "跟随"}")
         }
@@ -1421,7 +1434,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(builtinDisabled = disabled) }
-            _state.update { it.copy(cardOverride = it.cardOverride.copy(builtinDisabled = disabled)) }
+            _state.update { it.copy(config = it.config.copy(cardOverride = it.config.cardOverride.copy(builtinDisabled = disabled))) }
             AppLog.i("config", "卡级内置正则 card=${cardId.take(8)} ${disabled?.size ?: "跟随"} 项关掉")
         }
     }
@@ -1430,7 +1443,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(regexIds = ids) }
-            _state.update { it.copy(cardOverride = it.cardOverride.copy(regexIds = ids)) }
+            _state.update { it.copy(config = it.config.copy(cardOverride = it.config.cardOverride.copy(regexIds = ids))) }
             AppLog.i("config", "卡级正则 card=${cardId.take(8)} ${ids?.size ?: "跟随"} 条")
         }
     }
@@ -1443,12 +1456,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     // ---- 输入与请求 --------------------------------------------------------
 
     fun onBaseUrlChange(value: String) {
-        _state.update { it.copy(baseUrl = value) }
+        _state.update { it.copy(config = it.config.copy(baseUrl = value)) }
         persistConnection()
     }
 
     fun onModelChange(value: String) {
-        _state.update { it.copy(model = value) }
+        _state.update { it.copy(config = it.config.copy(model = value)) }
         persistConnection()
     }
 
@@ -1457,7 +1470,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * 停手 600ms 再落盘。
      */
     fun onApiKeyChange(value: String) {
-        _state.update { it.copy(apiKey = value) }
+        _state.update { it.copy(config = it.config.copy(apiKey = value)) }
         val profileId = _state.value.activeProfileId
         keySaveJob?.cancel()
         keySaveJob = viewModelScope.launch {
@@ -1473,8 +1486,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private fun persistConnection() {
         val current = _state.value
         val profileId = current.activeProfileId
-        val baseUrl = current.baseUrl
-        val model = current.model
+        val baseUrl = current.config.baseUrl
+        val model = current.config.model
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 settingsRepository.saveConnection(baseUrl, model)
@@ -1743,9 +1756,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             current.copy(
                 profiles = profiles,
                 activeProfileId = active?.id,
-                baseUrl = active?.baseUrl ?: current.baseUrl,
-                model = active?.model ?: current.model,
-                apiKey = if (active != null) key else current.apiKey,
+                config = current.config.copy(
+                    baseUrl = active?.baseUrl ?: current.config.baseUrl,
+                    model = active?.model ?: current.config.model,
+                    apiKey = if (active != null) key else current.config.apiKey,
+                ),
             )
         }
     }
@@ -1808,28 +1823,28 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleRequest() = _state.update { it.copy(showRequest = !it.showRequest) }
 
     fun onTemperatureChange(value: String) {
-        _state.update { it.copy(temperatureText = value) }
-        persistSampling(value, _state.value.maxTokensText)
+        _state.update { it.copy(config = it.config.copy(temperatureText = value)) }
+        persistSampling(value, _state.value.config.maxTokensText)
     }
 
     fun onMaxTokensChange(value: String) {
-        _state.update { it.copy(maxTokensText = value) }
-        persistSampling(_state.value.temperatureText, value)
+        _state.update { it.copy(config = it.config.copy(maxTokensText = value)) }
+        persistSampling(_state.value.config.temperatureText, value)
     }
 
     fun onTopPChange(value: String) {
-        _state.update { it.copy(topPText = value) }
-        persistSampling(_state.value.temperatureText, _state.value.maxTokensText)
+        _state.update { it.copy(config = it.config.copy(topPText = value)) }
+        persistSampling(_state.value.config.temperatureText, _state.value.config.maxTokensText)
     }
 
     fun onFrequencyPenaltyChange(value: String) {
-        _state.update { it.copy(frequencyPenaltyText = value) }
-        persistSampling(_state.value.temperatureText, _state.value.maxTokensText)
+        _state.update { it.copy(config = it.config.copy(frequencyPenaltyText = value)) }
+        persistSampling(_state.value.config.temperatureText, _state.value.config.maxTokensText)
     }
 
     fun onPresencePenaltyChange(value: String) {
-        _state.update { it.copy(presencePenaltyText = value) }
-        persistSampling(_state.value.temperatureText, _state.value.maxTokensText)
+        _state.update { it.copy(config = it.config.copy(presencePenaltyText = value)) }
+        persistSampling(_state.value.config.temperatureText, _state.value.config.maxTokensText)
     }
 
     private fun persistSampling(temperatureText: String, maxTokensText: String) {
@@ -1839,9 +1854,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 settingsRepository.saveSampling(
                     temperature = temperatureText.toDoubleOrNull(),
                     maxTokens = maxTokensText.toIntOrNull(),
-                    topP = _state.value.topPText.toDoubleOrNull(),
-                    frequencyPenalty = _state.value.frequencyPenaltyText.toDoubleOrNull(),
-                    presencePenalty = _state.value.presencePenaltyText.toDoubleOrNull(),
+                    topP = _state.value.config.topPText.toDoubleOrNull(),
+                    frequencyPenalty = _state.value.config.frequencyPenaltyText.toDoubleOrNull(),
+                    presencePenalty = _state.value.config.presencePenaltyText.toDoubleOrNull(),
                 )
             }
         }
@@ -1896,7 +1911,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val sessionId = _state.value.sessionId ?: return
         viewModelScope.launch {
             persistSessionConfig(sessionId) { it.copy(bubbleFontSize = size) }
-            _state.update { it.copy(sessionOverride = it.sessionOverride.copy(bubbleFontSize = size)) }
+            _state.update { it.copy(config = it.config.copy(sessionOverride = it.config.sessionOverride.copy(bubbleFontSize = size))) }
             AppLog.i("config", "会话气泡字号=${size?.toString() ?: "跟随"}")
         }
     }
@@ -1906,7 +1921,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val cardId = _state.value.nav.detailCardId ?: return
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(bubbleFontSize = size) }
-            _state.update { it.copy(cardOverride = it.cardOverride.copy(bubbleFontSize = size)) }
+            _state.update { it.copy(config = it.config.copy(cardOverride = it.config.cardOverride.copy(bubbleFontSize = size))) }
             AppLog.i("config", "卡级气泡字号 card=${cardId.take(8)} ${size?.toString() ?: "跟随"}")
         }
     }
@@ -2537,7 +2552,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             scenario = card.scenario,
             history = history.map { WorldInfoMessage(it.role == ChatRole.User, it.content) },
             scanState = state,
-            tokenCounter = LorebookTokenCounter { text -> Tokens.countAsMessage(snapshot.model, text) },
+            tokenCounter = LorebookTokenCounter { text -> Tokens.countAsMessage(snapshot.config.model, text) },
         ),
     )
 
@@ -2550,7 +2565,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (snapshot.input.isBlank() || snapshot.isStreaming) return
-        if (snapshot.apiKey.isBlank()) {
+        if (snapshot.config.apiKey.isBlank()) {
             // 以前这里直接发出去，用户只会看到服务端 401，摸不着头脑
             _state.update { it.copy(status = "先填 API Key（设置里填一次就会加密记住）") }
             return
@@ -2597,7 +2612,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val snapshot = _state.value
         val characterCard = card ?: return
         val sessionId = snapshot.sessionId ?: return
-        if (snapshot.apiKey.isBlank()) {
+        if (snapshot.config.apiKey.isBlank()) {
             _state.update { it.copy(status = "先填 API Key（设置里填一次就会加密记住）") }
             return
         }
@@ -2766,11 +2781,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 // 这一轮可能已经被停止/放弃：别用"已发 N 条"盖掉"已停止"。
                 if (st.activeRoundId != round.roundId) st
                 else st.copy(
-                    status = "已发 ${messages.size} 条消息（${snapshot.model}）",
+                    status = "已发 ${messages.size} 条消息（${snapshot.config.model}）",
                     // 首行放请求参数：真机上「查看请求」是唯一不靠日志的证据，
                     // 采样五项有没有按三级生效，只能在这里看见（2026-11-26 用户要验采样）
                     requestPreview = buildString {
-                        append("model=").append(snapshot.model)
+                        append("model=").append(snapshot.config.model)
                         append("  temperature=").append(snapshot.effectiveTemperature)
                         append("  max_tokens=").append(snapshot.effectiveMaxTokens ?: "不限")
                         append("  top_p=").append(snapshot.effectiveTopP ?: "不指定")
@@ -2793,7 +2808,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             AppLog.i(
                 "chat",
-                "发送 model=${snapshot.model} messages=${messages.size} " +
+                "发送 model=${snapshot.config.model} messages=${messages.size} " +
                     "repeat=${history.count { it.role == ChatRole.User }} " +
                     "wi=${worldInfo.activated.size}(before=${worldInfo.beforeChar.length}字 after=${worldInfo.afterChar.length}字) " +
                     // 人设有没有生效、描述是不是空 —— 2026-11-27 真机"本次请求里没有人设项"，
@@ -2811,12 +2826,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // 自定义请求头与思考强度跟着当前档案走（中转站的 X-Title、推理模型的 reasoning_effort）
             val activeProfile = snapshot.profiles.firstOrNull { it.id == snapshot.activeProfileId }
             val client = OpenAiCompatibleClient(
-                baseUrl = snapshot.baseUrl,
-                apiKey = snapshot.apiKey,
+                baseUrl = snapshot.config.baseUrl,
+                apiKey = snapshot.config.apiKey,
                 extraHeaders = activeProfile?.headers.orEmpty(),
             )
             val request = ChatRequest(
-                model = snapshot.model,
+                model = snapshot.config.model,
                 messages = messages,
                 // 五项统一走 effective*：会话 > 卡 > 预设 > 全局，别在这里再写一层 ?: 链
                 temperature = snapshot.effectiveTemperature,
@@ -3139,7 +3154,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             notify("最后一条不是角色的回复，没得重新生成")
             return
         }
-        if (snapshot.apiKey.isBlank()) {
+        if (snapshot.config.apiKey.isBlank()) {
             _state.update { it.copy(status = "先填 API Key（设置里填一次就会加密记住）") }
             return
         }
@@ -3192,7 +3207,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             notify("最后一条不是角色的回复，没法继续")
             return
         }
-        if (snapshot.apiKey.isBlank()) {
+        if (snapshot.config.apiKey.isBlank()) {
             _state.update { it.copy(status = "先填 API Key（设置里填一次就会加密记住）") }
             return
         }

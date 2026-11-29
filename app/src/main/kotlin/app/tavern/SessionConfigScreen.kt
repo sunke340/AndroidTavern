@@ -49,27 +49,27 @@ fun SessionConfigScreen(state: UiState, viewModel: ChatViewModel) {
 
     val profileName = state.profiles.firstOrNull { it.id == state.effectiveProfileId }?.name ?: "未配置"
     val modelSrc = src(
-        sessionSet = state.sessionOverride.profileId != null,
-        cardSet = state.cardOverride.profileId != null,
+        sessionSet = state.config.sessionOverride.profileId != null,
+        cardSet = state.config.cardOverride.profileId != null,
     )
     val books = effectiveBookNames(state)
     val booksSrc = src(
-        sessionSet = state.sessionOverride.worldBookNames != null,
-        cardSet = state.cardOverride.worldBookNames != null,
+        sessionSet = state.config.sessionOverride.worldBookNames != null,
+        cardSet = state.config.cardOverride.worldBookNames != null,
     )
     val regex = effectiveRegexNames(state)
     val regexSrc = src(
-        sessionSet = state.sessionOverride.regexIds != null,
-        cardSet = state.cardOverride.regexIds != null,
+        sessionSet = state.config.sessionOverride.regexIds != null,
+        cardSet = state.config.cardOverride.regexIds != null,
     )
     val preset = state.effectivePresetName ?: "内置默认"
     val presetSrc = src(
-        sessionSet = state.sessionOverride.presetName != null,
-        cardSet = state.cardOverride.presetName != null,
+        sessionSet = state.config.sessionOverride.presetName != null,
+        cardSet = state.config.cardOverride.presetName != null,
     )
     val bubbleSrc = src(
-        sessionSet = state.sessionOverride.bubbleFontSize != null,
-        cardSet = state.cardOverride.bubbleFontSize != null,
+        sessionSet = state.config.sessionOverride.bubbleFontSize != null,
+        cardSet = state.config.cardOverride.bubbleFontSize != null,
     )
 
     GlassDetailScaffold(
@@ -92,7 +92,7 @@ fun SessionConfigScreen(state: UiState, viewModel: ChatViewModel) {
             verticalArrangement = Arrangement.spacedBy(Space.l),
         ) {
             // 采样这一层的摘要：显示的是**生效值**，后缀说明是本层覆盖还是跟随（用户 2026-11-25 第 2 条）
-            val samplingOverride = state.sessionOverride
+            val samplingOverride = state.config.sessionOverride
             val samplingLocal = listOf(
                 samplingOverride.temperature,
                 samplingOverride.maxTokens,
@@ -103,14 +103,14 @@ fun SessionConfigScreen(state: UiState, viewModel: ChatViewModel) {
             var noteEditor by remember { mutableStateOf(false) }
             val note = state.effectiveAuthorNote
             val noteSrc = when {
-                state.sessionOverride.authorNote != null -> "会话"
-                state.cardOverride.authorNote != null -> "角色卡"
+                state.config.sessionOverride.authorNote != null -> "会话"
+                state.config.cardOverride.authorNote != null -> "角色卡"
                 else -> "未设置"
             }
-            val personaStored = state.sessionOverride.personaId
+            val personaStored = state.config.sessionOverride.personaId
             val personaSrc = when {
                 personaStored != null -> "本会话"
-                state.cardOverride.personaId != null -> "跟随角色卡"
+                state.config.cardOverride.personaId != null -> "跟随角色卡"
                 else -> "跟随全局"
             }
             val personaName = state.effectivePersona?.name ?: "未设置"

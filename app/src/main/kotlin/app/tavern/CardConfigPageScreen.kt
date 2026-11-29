@@ -223,7 +223,7 @@ private fun CardMessageStylePage(
     SectionLabel("气泡字号")
     SegmentedRow(
         options = listOf<Float?>(null) + BubbleFontSizes,
-        selected = state.cardOverride.bubbleFontSize,
+        selected = state.config.cardOverride.bubbleFontSize,
         label = { it?.let(::bubbleFontSizeLabel) ?: "跟随全局" },
         onSelect = { viewModel.useCardBubbleFontSize(it) },
     )

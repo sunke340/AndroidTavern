@@ -37,14 +37,14 @@ internal fun ModelPickerRows(
     modifier: Modifier = Modifier,
 ) {
     val thisLevel = when (scope) {
-        ConfigScope.Session -> state.sessionOverride.profileId
-        ConfigScope.Card -> state.cardOverride.profileId
+        ConfigScope.Session -> state.config.sessionOverride.profileId
+        ConfigScope.Card -> state.config.cardOverride.profileId
     }
     val effectiveId = state.effectiveProfileId
     // 这一层没设 = 跟随上级（勾在「跟随上级」那一行）
     val followName = when (scope) {
         // 会话"跟随上级"跟到卡级（卡级没设就是全局默认档案）
-        ConfigScope.Session -> state.cardOverride.profileId
+        ConfigScope.Session -> state.config.cardOverride.profileId
             ?.let { id -> state.profiles.firstOrNull { it.id == id }?.name }
             ?: state.profiles.firstOrNull { it.isDefault }?.name
 

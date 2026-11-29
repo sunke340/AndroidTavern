@@ -18,9 +18,9 @@ fun SettingsScreen(state: UiState, viewModel: ChatViewModel) {
     // 一级行只说"现在用哪条档案"，细节进二级页看
     val activeProfile = state.profiles.firstOrNull { it.id == state.activeProfileId }
     val modelSummary = activeProfile?.let { "${it.name} · ${it.model}" }
-        ?: state.model.ifBlank { "未配置" }
-    val samplingSummary = "温度 ${state.temperatureText.ifBlank { "—" }}" +
-        " · 最大输出 ${state.maxTokensText.takeIf { it != "0" } ?: "不限"}"
+        ?: state.config.model.ifBlank { "未配置" }
+    val samplingSummary = "温度 ${state.config.temperatureText.ifBlank { "—" }}" +
+        " · 最大输出 ${state.config.maxTokensText.takeIf { it != "0" } ?: "不限"}"
     val appearanceSummary = "${state.themePreset.label} · ${state.themeMode.label} · " +
         if (state.messageStyle == MessageStyle.Bubble) "气泡" else "整行卡片"
     val presetSummary = state.activePreset ?: "内置默认"

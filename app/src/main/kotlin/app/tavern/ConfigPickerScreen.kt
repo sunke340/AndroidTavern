@@ -49,23 +49,23 @@ fun ConfigPickerScreen(state: UiState, viewModel: ChatViewModel) {
     val scopeLabel = if (target.scope == ConfigScope.Session) "本会话" else "这张卡"
     val following = when (target.kind) {
         ConfigKind.WorldBook -> when (target.scope) {
-            ConfigScope.Session -> state.sessionOverride.worldBookNames
-            ConfigScope.Card -> state.cardOverride.worldBookNames
+            ConfigScope.Session -> state.config.sessionOverride.worldBookNames
+            ConfigScope.Card -> state.config.cardOverride.worldBookNames
         }.let { it == null }
 
         ConfigKind.Regex -> when (target.scope) {
-            ConfigScope.Session -> state.sessionOverride.regexIds
-            ConfigScope.Card -> state.cardOverride.regexIds
+            ConfigScope.Session -> state.config.sessionOverride.regexIds
+            ConfigScope.Card -> state.config.cardOverride.regexIds
         }.let { it == null }
 
         ConfigKind.FontSize -> when (target.scope) {
-            ConfigScope.Session -> state.sessionOverride.bubbleFontSize
-            ConfigScope.Card -> state.cardOverride.bubbleFontSize
+            ConfigScope.Session -> state.config.sessionOverride.bubbleFontSize
+            ConfigScope.Card -> state.config.cardOverride.bubbleFontSize
         }.let { it == null }
 
         ConfigKind.Persona -> when (target.scope) {
-            ConfigScope.Session -> state.sessionOverride.personaId
-            ConfigScope.Card -> state.cardOverride.personaId
+            ConfigScope.Session -> state.config.sessionOverride.personaId
+            ConfigScope.Card -> state.config.cardOverride.personaId
         }.let { it == null }
 
         else -> false
@@ -212,8 +212,8 @@ private fun ModelPickerPageBody(
     scope: ConfigScope,
 ) {
     val stored = when (scope) {
-        ConfigScope.Session -> state.sessionOverride.reasoningEffort
-        ConfigScope.Card -> state.cardOverride.reasoningEffort
+        ConfigScope.Session -> state.config.sessionOverride.reasoningEffort
+        ConfigScope.Card -> state.config.cardOverride.reasoningEffort
     }
     ThinkingEffortSlider(
         current = stored,
@@ -242,8 +242,8 @@ private fun SamplingPickerBody(
     scope: ConfigScope,
 ) {
     val stored = when (scope) {
-        ConfigScope.Session -> state.sessionOverride
-        ConfigScope.Card -> state.cardOverride
+        ConfigScope.Session -> state.config.sessionOverride
+        ConfigScope.Card -> state.config.cardOverride
     }
     // 本地草稿：输入 "0." 这种半截值不能立刻被解析成 null 把框清空（和全局采样页同一个理由）
     val drafts = remember(scope) {
@@ -415,8 +415,8 @@ private fun PresetPickerBody(
     scope: ConfigScope,
 ) {
     val stored = when (scope) {
-        ConfigScope.Session -> state.sessionOverride.presetName
-        ConfigScope.Card -> state.cardOverride.presetName
+        ConfigScope.Session -> state.config.sessionOverride.presetName
+        ConfigScope.Card -> state.config.cardOverride.presetName
     }
     val effective = state.effectivePresetName
     val following = stored == null
@@ -519,13 +519,13 @@ private fun FontSizePickerBody(
     scope: ConfigScope,
 ) {
     val stored = when (scope) {
-        ConfigScope.Session -> state.sessionOverride.bubbleFontSize
-        ConfigScope.Card -> state.cardOverride.bubbleFontSize
+        ConfigScope.Session -> state.config.sessionOverride.bubbleFontSize
+        ConfigScope.Card -> state.config.cardOverride.bubbleFontSize
     }
     val following = stored == null
     // 上级的值：会话看卡（没有再落到全局），卡只看全局
     val parent = when (scope) {
-        ConfigScope.Session -> state.cardOverride.bubbleFontSize ?: state.bubbleFontSize
+        ConfigScope.Session -> state.config.cardOverride.bubbleFontSize ?: state.bubbleFontSize
         ConfigScope.Card -> state.bubbleFontSize
     }
 
@@ -572,14 +572,14 @@ private fun PersonaPickerBody(
     scope: ConfigScope,
 ) {
     val stored = when (scope) {
-        ConfigScope.Session -> state.sessionOverride.personaId
-        ConfigScope.Card -> state.cardOverride.personaId
+        ConfigScope.Session -> state.config.sessionOverride.personaId
+        ConfigScope.Card -> state.config.cardOverride.personaId
     }
     val following = stored == null
     val effective = state.effectivePersona
     val followSummary = when (scope) {
         ConfigScope.Session ->
-            state.personas.firstOrNull { it.id == state.cardOverride.personaId }?.name
+            state.personas.firstOrNull { it.id == state.config.cardOverride.personaId }?.name
                 ?: state.personas.firstOrNull { it.id == state.personaDefaultId }?.name
                 ?: "没有默认人设"
 

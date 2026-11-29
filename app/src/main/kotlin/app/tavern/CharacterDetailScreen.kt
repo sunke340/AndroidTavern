@@ -321,7 +321,7 @@ fun CharacterDetailScreen(state: UiState, viewModel: ChatViewModel) {
                     }
 
                     DetailTab.Greeting -> ScrollArea {
-                        GreetingTab(detail, viewModel, state.cardOverride.greetingIndex ?: 0, state)
+                        GreetingTab(detail, viewModel, state.config.cardOverride.greetingIndex ?: 0, state)
                     }
 
                     // 行数由数据决定 → 必须懒加载（同世界书条目页）。这个 tab 的选择是会保留的，
@@ -379,18 +379,18 @@ fun CharacterDetailScreen(state: UiState, viewModel: ChatViewModel) {
 
                         // 三级继承的中间层：这一层选的会作为"这张卡以后开的新会话"的默认值
                         val cardProfile = state.profiles.firstOrNull {
-                            it.id == (state.cardOverride.profileId ?: state.activeProfileId)
+                            it.id == (state.config.cardOverride.profileId ?: state.activeProfileId)
                         }
                         val cardProfileName = cardProfile?.name ?: "未配置"
-                        val cardProfileSrc = if (state.cardOverride.profileId != null) "角色卡" else "全局"
+                        val cardProfileSrc = if (state.config.cardOverride.profileId != null) "角色卡" else "全局"
                         val cardBooks = effectiveBookNames(state)
-                        val cardBooksSrc = if (state.cardOverride.worldBookNames != null) "角色卡" else "全局"
+                        val cardBooksSrc = if (state.config.cardOverride.worldBookNames != null) "角色卡" else "全局"
                         val cardRegex = effectiveRegexNames(state)
-                        val cardRegexSrc = if (state.cardOverride.regexIds != null) "角色卡" else "全局"
-                        val cardPreset = state.cardOverride.presetName ?: state.activePreset ?: "内置默认"
-                        val cardPresetSrc = if (state.cardOverride.presetName != null) "角色卡" else "全局"
+                        val cardRegexSrc = if (state.config.cardOverride.regexIds != null) "角色卡" else "全局"
+                        val cardPreset = state.config.cardOverride.presetName ?: state.activePreset ?: "内置默认"
+                        val cardPresetSrc = if (state.config.cardOverride.presetName != null) "角色卡" else "全局"
 
-                        val cardPersonaStored = state.cardOverride.personaId
+                        val cardPersonaStored = state.config.cardOverride.personaId
                         val cardPersonaSrc = if (cardPersonaStored != null) "角色卡" else "全局"
                         val cardPersonaName = state.effectivePersona?.name ?: "未设置"
                         ListGroup(count = 9) { index, _ ->
@@ -412,7 +412,7 @@ fun CharacterDetailScreen(state: UiState, viewModel: ChatViewModel) {
                                 }
 
                                 2 -> {
-                                    val o = state.cardOverride
+                                    val o = state.config.cardOverride
                                     val local = listOf(
                                         o.temperature,
                                         o.maxTokens,

@@ -278,7 +278,7 @@ internal fun ActiveMark(isActive: Boolean) {
 private fun SamplingPage(state: UiState, viewModel: ChatViewModel) {
     SectionLabel("采样参数")
     OutlinedTextField(
-        value = state.temperatureText,
+        value = state.config.temperatureText,
         onValueChange = viewModel::onTemperatureChange,
         label = { Text("temperature") },
         singleLine = true,
@@ -286,7 +286,7 @@ private fun SamplingPage(state: UiState, viewModel: ChatViewModel) {
         modifier = Modifier.fillMaxWidth(),
     )
     OutlinedTextField(
-        value = state.maxTokensText,
+        value = state.config.maxTokensText,
         onValueChange = viewModel::onMaxTokensChange,
         label = { Text("max_tokens（0 = 不限）") },
         singleLine = true,
@@ -295,7 +295,7 @@ private fun SamplingPage(state: UiState, viewModel: ChatViewModel) {
     )
     // 以下三项留空 = 不指定（请求里就不发，交服务端默认）。用户 2026-11-25 第 2 条把采样补成五项。
     OutlinedTextField(
-        value = state.topPText,
+        value = state.config.topPText,
         onValueChange = viewModel::onTopPChange,
         label = { Text("top_p（留空 = 不指定）") },
         singleLine = true,
@@ -303,7 +303,7 @@ private fun SamplingPage(state: UiState, viewModel: ChatViewModel) {
         modifier = Modifier.fillMaxWidth(),
     )
     OutlinedTextField(
-        value = state.frequencyPenaltyText,
+        value = state.config.frequencyPenaltyText,
         onValueChange = viewModel::onFrequencyPenaltyChange,
         label = { Text("frequency_penalty（留空 = 不指定）") },
         singleLine = true,
@@ -311,7 +311,7 @@ private fun SamplingPage(state: UiState, viewModel: ChatViewModel) {
         modifier = Modifier.fillMaxWidth(),
     )
     OutlinedTextField(
-        value = state.presencePenaltyText,
+        value = state.config.presencePenaltyText,
         onValueChange = viewModel::onPresencePenaltyChange,
         label = { Text("presence_penalty（留空 = 不指定）") },
         singleLine = true,

@@ -213,10 +213,32 @@ data class EditState(
     val presetPromptDetail: String? = null,
 )
 
-data class UiState(
+/**
+ * 连接参数、五项采样参数（全局这一层），以及三级继承里的会话级 / 角色卡级覆盖。
+ *
+ * 为什么单独一组（B5-3，2026-11-29）：这三样回答的是同一个问题——"发给模型什么"，
+ * 和聊天内容、界面导航不是一类东西。**注意生效值不在这里**：请求只读 `UiState.effective*`，
+ * 规则在 `core/preset/EffectiveConfig.kt`；这里存的只是各层的原始值（含用户的半截输入）。
+ * 只做归属调整：字段名、默认值、语义一律不动。
+ */
+data class ConfigState(
     val baseUrl: String = "https://api.deepseek.com/v1",
     val apiKey: String = "",
     val model: String = "deepseek-chat",
+    // ---- 采样参数（文本框保留原始输入，避免输入半截被强转） ----
+    val temperatureText: String = "1.0",
+    val maxTokensText: String = "0",
+    /** top_p / 两个 penalty：空串 = 不指定（请求里不发）。用户 2026-11-25 第 2 条补齐五项。 */
+    val topPText: String = "",
+    val frequencyPenaltyText: String = "",
+    val presencePenaltyText: String = "",
+    /** 会话级覆盖（三级继承最内层）。字段为 null = 跟随角色卡。 */
+    val sessionOverride: ConfigOverride = ConfigOverride(),
+    /** 角色卡级覆盖（中间层）。字段为 null = 跟随全局。 */
+    val cardOverride: ConfigOverride = ConfigOverride(),
+)
+
+data class UiState(
     val input: String = "",
     /** 已提交的消息行（时间线，旧→新）。生成中的那一轮**不在里面**。 */
     val rows: List<ChatRow> = emptyList(),
@@ -278,13 +300,6 @@ data class UiState(
      * 内置规则是"默认正则"：只影响显示，关掉就等于没这条规则（原文照出）。
      */
     val builtinRegexDisabled: Set<String> = emptySet(),
-    // ---- 采样参数（文本框保留原始输入，避免输入半截被强转） ----
-    val temperatureText: String = "1.0",
-    val maxTokensText: String = "0",
-    /** top_p / 两个 penalty：空串 = 不指定（请求里不发）。用户 2026-11-25 第 2 条补齐五项。 */
-    val topPText: String = "",
-    val frequencyPenaltyText: String = "",
-    val presencePenaltyText: String = "",
     val messageStyle: MessageStyle = MessageStyle.Card,
     /** 流式回复的揭示节奏（码点/秒）。只影响显示，见 `docs/plan-reveal-pacing.md`。 */
     val revealSpeed: RevealSpeed = RevealSpeed.Default,
@@ -304,10 +319,8 @@ data class UiState(
     val profiles: List<ModelProfile> = emptyList(),
     /** 当前生效的档案 id；null = 一条都没有（老版本首次启动的瞬间）。 */
     val activeProfileId: String? = null,
-    /** 会话级覆盖（三级继承最内层）。字段为 null = 跟随角色卡。 */
-    val sessionOverride: ConfigOverride = ConfigOverride(),
-    /** 角色卡级覆盖（中间层）。字段为 null = 跟随全局。 */
-    val cardOverride: ConfigOverride = ConfigOverride(),
+    /** 连接参数 / 采样 / 三级覆盖：见 [ConfigState]。 */
+    val config: ConfigState = ConfigState(),
     /** 编辑中的临时状态（草稿 / 哪个编辑器开着）：见 [EditState]。 */
     val edit: EditState = EditState(),
     /** 导航状态（当前在哪一页 / 哪个浮层开着）：见 [NavState]。 */
@@ -368,20 +381,20 @@ data class UiState(
             // 正文由 core 解析（空串归一、逐层继承，规则与测试都在 `core/preset`）；
             // 深度/角色/间隔/位置是**复合**（带默认值 + 角色名映射），留在这一层。
             val text = effective.authorNoteText ?: return null
-            val depth = sessionOverride.authorNoteDepth
-                ?: cardOverride.authorNoteDepth
+            val depth = config.sessionOverride.authorNoteDepth
+                ?: config.cardOverride.authorNoteDepth
                 ?: 4
-            val roleName = sessionOverride.authorNoteRole ?: cardOverride.authorNoteRole
+            val roleName = config.sessionOverride.authorNoteRole ?: config.cardOverride.authorNoteRole
             val role = when (roleName) {
                 "User" -> ChatRole.User
                 "Assistant" -> ChatRole.Assistant
                 else -> ChatRole.System
             }
-            val interval = sessionOverride.authorNoteInterval
-                ?: cardOverride.authorNoteInterval
+            val interval = config.sessionOverride.authorNoteInterval
+                ?: config.cardOverride.authorNoteInterval
                 ?: 1
-            val position = sessionOverride.authorNotePosition
-                ?: cardOverride.authorNotePosition
+            val position = config.sessionOverride.authorNotePosition
+                ?: config.cardOverride.authorNotePosition
                 ?: AuthorNote.IN_CHAT
             return AuthorNote(text = text, depth = depth, role = role, interval = interval, position = position)
         }
@@ -398,8 +411,8 @@ data class UiState(
     // 新实例的 lazy 是全新的，所以不会拿着旧解析结果（UI 单线程，不需要锁）。
     private val effective: EffectiveConfig by lazy(LazyThreadSafetyMode.NONE) {
         resolveEffectiveConfig(
-            session = sessionOverride,
-            card = cardOverride,
+            session = config.sessionOverride,
+            card = config.cardOverride,
             sampling = presetSampling,
             globals = GlobalDefaults(
                 personaId = personaDefaultId,
@@ -409,11 +422,11 @@ data class UiState(
                 builtinDisabled = builtinRegexDisabled,
             ),
             texts = SamplingTexts(
-                temperature = temperatureText,
-                maxTokens = maxTokensText,
-                topP = topPText,
-                frequencyPenalty = frequencyPenaltyText,
-                presencePenalty = presencePenaltyText,
+                temperature = config.temperatureText,
+                maxTokens = config.maxTokensText,
+                topP = config.topPText,
+                frequencyPenalty = config.frequencyPenaltyText,
+                presencePenalty = config.presencePenaltyText,
             ),
         )
     }

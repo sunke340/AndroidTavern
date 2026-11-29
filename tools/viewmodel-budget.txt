@@ -7,8 +7,8 @@
 # B5-0（2026-11-28）之后有两个目标文件：状态类型搬去 ChatState.kt 了，
 # 只盯 ChatViewModel 的话，"搬到 State 文件里继续长"就能绕过门禁。
 
-app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3112 public_fun=121 state_update=146
-app/src/main/kotlin/app/tavern/ChatState.kt nonblank=426 public_fun=0 state_update=0
+app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3127 public_fun=121 state_update=146
+app/src/main/kotlin/app/tavern/ChatState.kt nonblank=438 public_fun=0 state_update=0
 
 # ---- 已移出到其它文件的量（防止用"搬文件"刷指标）----
 # B5-1（2026-11-28）：EditState 分组。**分组本身会有 10 行左右的声明脚手架**
@@ -17,6 +17,13 @@ app/src/main/kotlin/app/tavern/ChatState.kt nonblank=426 public_fun=0 state_upda
 # B5-2a（2026-11-28）：NavState 第一刀（screen / chatOpen / returnToSessionsOnClose /
 #   settingsPage / showCardPicker / galleryOpen）。两个文件各涨：VM +5（每个多参数 copy 多一层
 #   `nav = it.nav.copy(...)` 包装）、State +15（data class + 字段 + 注释）。同样是脚手架，不是回归。
+# B5-3（2026-11-29）：ConfigState 分组（连接三项 + 采样五项 + 两级覆盖）。VM +15、State +12：
+#   Config 是**两级**（`it.copy(config = it.config.copy(sessionOverride = it.config.sessionOverride.copy(...)))`），
+#   比 Nav 多一层包装；采样/作者注那几个多字段 setter 本来是多行，包装后还各少 1 行，抵掉一部分。
+#   46 处单字段写点仍是单行（不为了排队换行把行数刷上去 —— 棘轮量的是"类有多大"，
+#   不是"括号换了几个行"）。State 的 +12 是 ConfigState 的声明：10 个字段 + KDoc，
+#   减去从 UiState 搬走的 11 行、加上 UiState 里那一句 `val config`。
+#   这一组同样是脚手架，不是回归；B5-4 之后按计划重定一次基线。
 # B5-2b（2026-11-28）：NavState 第二刀（detailCardId / detailTab / cardConfigPage / configPicker /
 #   sessionConfigOpen / worldBookView / worldBookEntry）。VM 非空行**恰好持平 3112**：多出来的
 #   `nav = it.nav.copy(...)` 包装层，靠顺带把世界书那几处五层缩进改成"先算局部变量、再一次性写"
