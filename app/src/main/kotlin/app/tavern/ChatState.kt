@@ -87,6 +87,22 @@ data class WorldBookEntryDetail(
     val enabled: Boolean,
     /** 页头副标题：「书：名字」/「卡内嵌书：卡名」。 */
     val source: String,
+    /** 可编辑的条目（全局书）：为 null 表示只读（卡内嵌书暂不支持在这里改）。 */
+    val editableUid: Int? = null,
+)
+
+/**
+ * 正在编辑的世界书条目（R7）：全局书条目的正文/关键字/顺序/开关。
+ *
+ * [uid] 为 null = 新增（保存时由仓库分配 uid）。卡内嵌书不进这个流程（要改 PNG，另说）。
+ */
+data class WorldBookEntryDraft(
+    val bookName: String,
+    val uid: Int?,
+    val keysText: String,
+    val content: String,
+    val orderText: String,
+    val enabled: Boolean,
 )
 
 /** 一次性提示（导入/删除的结果），用 Snackbar 显示；`id` 保证同一条不会重复弹。 */
@@ -233,6 +249,8 @@ data class NavState(
  * 本轮只做归属调整：字段名、默认值、语义一律不动。
  */
 data class EditState(
+    /** 非 null 时显示「世界书条目编辑」页（四级）：正文/关键字/顺序/开关。 */
+    val worldBookEntryDraft: WorldBookEntryDraft? = null,
     /** 非 null 时显示「档案编辑」页（三级）；null = 不在编辑。 */
     val profileDraft: ProfileDraft? = null,
     /** 编辑角色卡（从详情页 ⋮ 进）。 */

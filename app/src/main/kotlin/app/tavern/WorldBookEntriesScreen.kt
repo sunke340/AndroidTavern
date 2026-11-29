@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,7 +49,12 @@ fun WorldBookEntriesScreen(
         contentSpacing = Space.l,
         actions = {
             if (book != null) {
-                WorldBookBulkMenu { mode -> viewModel.setAllWorldBookEntries(book.name, mode) }
+                Row {
+                    CapsuleIcon(icon = Icons.Filled.Add, contentDescription = "新增条目") {
+                        viewModel.worldBookEditor.open(null)
+                    }
+                    WorldBookBulkMenu { mode -> viewModel.setAllWorldBookEntries(book.name, mode) }
+                }
             }
         },
     ) { padding ->

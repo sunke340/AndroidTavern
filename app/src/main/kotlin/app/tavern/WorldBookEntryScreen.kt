@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +37,14 @@ fun WorldBookEntryScreen(state: UiState, viewModel: ChatViewModel) {
         onBack = viewModel::closeWorldBookEntry,
         glass = state.visualEffects.effective() == VisualEffects.Glass,
         headerMode = DetailHeaderMode.Translucent,
+        actions = {
+            // 只有全局书条目可编辑（卡内嵌书要改 PNG，不在这里）
+            entry.editableUid?.let { uid ->
+                CapsuleIcon(icon = Icons.Filled.Edit, contentDescription = "编辑") {
+                    viewModel.worldBookEditor.open(uid)
+                }
+            }
+        },
     ) { padding ->
         val overscroll = rememberRubberOverscroll()
         Column(

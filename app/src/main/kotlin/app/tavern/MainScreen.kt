@@ -128,6 +128,9 @@ internal sealed interface Destination {
 
     /** 会话/卡层级的世界书条目页（R3）。 */
     data class ScopedBookEntries(val scope: ConfigScope) : Destination
+
+    /** 世界书条目编辑（R7，全局书）。 */
+    data object WorldBookEntryEdit : Destination
     /** 组件预览（debug only，从 设置 → 关于 进）。 */
     data object Gallery : Destination
     /** 设置 → 预设 → 某一份（三级）：提示词顺序的开关与拖动。 */
@@ -157,6 +160,7 @@ private fun depthOf(destination: Destination): Int = when (destination) {
     Destination.WorldBookEntry -> 3
     is Destination.WorldBookScope -> if (destination.scope == ConfigScope.Session) 4 else 3
     is Destination.ScopedBookEntries -> if (destination.scope == ConfigScope.Session) 5 else 4
+    Destination.WorldBookEntryEdit -> 4
     Destination.Gallery -> 2
     is Destination.PresetEdit -> 2
     Destination.PresetPrompt -> 3
@@ -177,6 +181,7 @@ private fun labelOf(destination: Destination): String = when (destination) {
     Destination.WorldBookEntry -> "wb-entry"
     is Destination.WorldBookScope -> "wb-scope/${destination.scope.name}"
     is Destination.ScopedBookEntries -> "wb-scope-entries/${destination.scope.name}"
+    Destination.WorldBookEntryEdit -> "wb-entry-edit"
     Destination.Gallery -> "gallery"
     is Destination.PresetEdit -> "preset-edit"
     Destination.PresetPrompt -> "preset-prompt"
@@ -255,6 +260,7 @@ fun MainScreen(viewModel: ChatViewModel = viewModel()) {
 
             val destination: Destination = when {
                 // 条目全文叠在最上面（从书条目页或卡配置页进）：返回各自落回原来的页
+                state.edit.worldBookEntryDraft != null -> Destination.WorldBookEntryEdit
                 state.nav.worldBookEntry != null -> Destination.WorldBookEntry
                 scopedBook != null -> Destination.ScopedBookEntries(scopedBook.scope)
                 wbScope != null -> Destination.WorldBookScope(wbScope)
@@ -386,6 +392,11 @@ fun MainScreen(viewModel: ChatViewModel = viewModel()) {
                         Destination.WorldBookEntry -> {
                             if (live) BackHandler { viewModel.closeWorldBookEntry() }
                             WorldBookEntryScreen(state = snap, viewModel = viewModel)
+                        }
+
+                        Destination.WorldBookEntryEdit -> {
+                            if (live) BackHandler { viewModel.worldBookEditor.close() }
+                            WorldBookEntryEditScreen(state = snap, viewModel = viewModel)
                         }
 
                         is Destination.WorldBookScope -> {

@@ -2232,6 +2232,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             content = full.content,
             enabled = row.enabled,
             source = "书：${view.name}",
+            // 全局书条目可编辑（R7）；卡内嵌书要改 PNG，暂不在这里开放
+            editableUid = full.uid,
         )
         _state.update { it.copy(nav = it.nav.copy(worldBookEntry = entry)) }
         AppLog.i("wi", "看条目全文 ${view.name}#$uid（${full.content.length} 字）")
@@ -2296,6 +2298,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** 全局世界书的批量开关（页头右上角菜单）。 */
+    /**
+     * 世界书条目编辑（R7）：草稿、保存、删除都在独立文件里；VM 只留一行接线。
+     */
+    val worldBookEditor: WorldBookEntryEditor = WorldBookEntryEditor(
+        state = { _state.value },
+        update = { transform -> _state.update(transform) },
+        currentBookEntries = { openBook?.entries },
+        worldBooks = worldBookRepository,
+        reloadBook = { name -> loadWorldBook(name) },
+        closeEntryDetail = { closeWorldBookEntry() },
+        coroutineScope = viewModelScope,
+        onNotice = { text -> notify(text) },
+    )
+
     fun setAllWorldBookEntries(name: String, mode: BookBulkMode) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {

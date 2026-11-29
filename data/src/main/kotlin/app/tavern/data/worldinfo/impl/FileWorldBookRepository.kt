@@ -94,6 +94,42 @@ public class FileWorldBookRepository(context: Context) : WorldBookRepository {
             .apply()
     }
 
+    override fun saveEntry(name: String, entry: app.tavern.core.lorebook.LorebookEntry): Boolean =
+        writePatched(name) { raw -> app.tavern.core.card.patchWorldBookEntry(raw, entry) }
+
+    override fun addEntry(name: String, entry: app.tavern.core.lorebook.LorebookEntry): Int? {
+        val file = File(dir, "$name.json")
+        val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return null
+        val patched = app.tavern.core.card.addWorldBookEntry(raw, entry) ?: return null
+        val (json, uid) = patched
+        if (!writeText(name, json)) return null
+        return uid
+    }
+
+    override fun deleteEntry(name: String, uid: Int): Boolean =
+        writePatched(name) { raw -> app.tavern.core.card.deleteWorldBookEntry(raw, uid) }
+
+    private fun writePatched(
+        name: String,
+        patch: (String) -> String?,
+    ): Boolean {
+        val file = File(dir, "$name.json")
+        val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return false
+        val json = patch(raw) ?: return false
+        return writeText(name, json)
+    }
+
+    private fun writeText(name: String, json: String): Boolean {
+        val target = File(dir, "$name.json")
+        val ok = runCatching {
+            target.writeText(json, Charsets.UTF_8)
+            // 条目数缓存按"字节数 + mtime"失效；mtime 同毫秒内可能没变，直接清掉更稳
+            prefs.edit().remove(countKey(name)).apply()
+            true
+        }.getOrDefault(false)
+        return ok
+    }
+
     private fun entryKey(name: String): String = "disabled\u0000$name"
 
     private fun forcedKey(name: String): String = "forced\u0000$name"

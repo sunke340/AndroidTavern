@@ -49,4 +49,12 @@ public interface WorldBookRepository {
 
     /** 一次性写两边的覆盖（页头的「全部开启 / 全部关闭 / 恢复默认」用，避免逐条落盘）。 */
     public fun saveEntryOverrides(name: String, disabled: Set<Int>, forcedOn: Set<Int>)
+
+    /** 改一条已存在条目的可编辑字段（正文/关键字/顺序/开关），文件里其它字段原样保留。 */
+    public fun saveEntry(name: String, entry: app.tavern.core.lorebook.LorebookEntry): Boolean
+
+    /** 新增一条，返回分配到的 uid；失败返回 null。 */
+    public fun addEntry(name: String, entry: app.tavern.core.lorebook.LorebookEntry): Int?
+
+    public fun deleteEntry(name: String, uid: Int): Boolean
 }

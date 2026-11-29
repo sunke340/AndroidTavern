@@ -78,6 +78,7 @@
 | 世界书条目 | `WorldBookEntriesScreen` | 设置 · 世界书 → 某本；卡详情 → 配置 → 内嵌世界书 |
 | 条目全文 | `WorldBookEntryScreen` | 世界书条目 → 点某条（全局书与卡内嵌书共用） |
 | 世界书书单（会话/卡） | `WorldBookScopeScreen` | 会话配置 / 卡的配置 →「世界书」；每本一行开关，点进去逐条开关（R3） |
+| 世界书条目编辑 | `WorldBookEntryEditScreen` | 全局书条目 → 编辑 / 列表右上「+」；正文/关键字/顺序/开关，可删（R7） |
 | 世界书条目（会话/卡） | `ScopedBookEntriesScreen` | 书单 → 某本；开关写的是**当前层**（R3） |
 | 预设编辑 | `PresetEditScreen` | 设置 · 预设 → 长按某份 → 编辑 |
 | 提示词全文 | `PresetPromptScreen` | 预设编辑 → 点某一段（只读，可长按复制） |
