@@ -6,15 +6,18 @@
 
 验收方式：`fixture:<id>` 表示 `fixtures/expected/<id>.json` 有断言用例；`手工`表示只能人眼验收，必须写清步骤。
 
+> 状态口径：`🟨` = **已实现但还没收逐条真机回执**（或行为有意简化），不是"半成品不能用"；
+> 最近的真机回执在 [verification/](dev/verification/)。矩阵只记状态，逐条判据不往这里堆。
+
 ---
 
 ## P0 · 不做就没有"酒馆"
 
 | ID | 功能 | 状态 | 验收 | 原版参考 |
 |---|---|---|---|---|
-| P0-1 | 角色卡导入：PNG（`tEXt` `chara`/`ccv3`） | 🟨 | 单测 + 真机（assets 里的卡）；SAF 导入与卡列表已实现，**待真机验收**（[步骤](dev/device-verification.md)） | `src/character-card-parser.js` |
+| P0-1 | 角色卡导入：PNG（`tEXt` `chara`/`ccv3`） | ✅ | 单测 + 真机（M1 起长期使用：SAF 导入、卡列表、详情页都验过；步骤见 [device-verification](dev/device-verification.md)） | `src/character-card-parser.js` |
 | P0-2 | 角色卡导入：V2/V3 JSON、charx(zip) | 🟨 | V2/V3/V1 JSON 已通（单测）；charx 未做 | `src/charx.js`、`src/types/spec-v2.d.ts` |
-| P0-3 | 角色卡导出（PNG 写回，保留其他 chunk） | ✅ | 单测：IDAT 逐字节相同 + 回读一致 + 同时写 chara/ccv3；App 侧**卡编辑**已接（详情 ⋮ →「编辑卡片」，改名字/简介/人格/场景/开场白/示例对话；保存三选**新建 / 覆盖 / 取消**，覆盖写前留 `.bak.png`、临时文件原子替换，新建走 `saveCardAs`），**待真机** | 同上 |
+| P0-3 | 角色卡导出（PNG 写回，保留其他 chunk） | ✅ | 单测：IDAT 逐字节相同 + 回读一致 + 同时写 chara/ccv3；卡编辑已接（详情 ⋮ →「编辑卡片」，改名字/简介/人格/场景/开场白/示例对话；保存三选**新建 / 覆盖 / 取消**，临时文件原子替换，新建走 `saveCardAs`），真机验过（v160 起不再留 `.bak.png`） | 同上 |
 | P0-4 | 单聊生成（OpenAI 兼容 + SSE 流式） | ✅ | 单测 + [真机验证](dev/device-verification.md)：真连 provider，回复为卡内角色设定 | `public/scripts/openai.js` |
 | P0-5 | 提示词组装（顺序 + 宏替换 + names_behavior） | 🟨 | fixture:P0-5-prompt（9 条）/ P0-5-prompt-history（12 条，多轮）逐字相等；**卡级 `system_prompt` / `post_history_instructions` 顶替 main / jailbreak**（fixture:P0-5-sysprompt，顺序与原版一致）；names_behavior 仅覆盖默认值 DEFAULT | `public/script.js`、`PromptManager.js` |
 | P0-6 | 消息操作：swipe / 重新生成 / 继续 / 编辑 / 删除 / 撤回 | 🟨 | 动作入口是气泡底下的**按钮行**（用户 2026-11-25 第 11 条：长按改为选字）：助手＝复制/编辑/[重新生成]/[继续]/删除，用户＝撤回/复制/编辑/删除。「撤回」= `rewindToMessage`：删这条及之后、正文放回输入框（rewind 语义）。重新生成 = 追加新的 swipe 备选（旧的可翻回）；继续 = 请求末尾加原版那条 system 提示（夹具 `P0-6-continue` 只卡请求），但**结果落成一条新助手消息**（用户 2026-11-26 定的形态差异：原版是 `mes +=` 拼回同一条；导出回 PC 版会看到两条连续 assistant，ST 可正常读）。`swipe` 翻页只对最后一条（原版 `isMessageSwipeable`），备选存 `message_swipes`（DB v3）。**待真机** | `public/script.js` |
@@ -49,7 +52,7 @@
 | P1-6 | Token 计数（cl100k / o200k）与上下文裁剪 | 🟨 | fixture:P1-6-tokens（原版页面里调 `getTokenCountAsync()` 录的 10 条计数，逐条相等）。Claude/Llama 等 sentencepiece 词表未接，回落 cl100k；上下文裁剪未做 | `public/scripts/tokenizers.js`、`src/endpoints/tokenizers.js` |
 | P1-7 | 作者注（深度注入、role、间隔） | 🟨 | fixture:P1-7-an-prompt / P1-7-an-depth-2（2026-11-27 录）。规则：**插进聊天历史**而不是系统提示固定一段；深度 = 「它后面正好留几条消息」（块长 − 深度，最少退到 `[Start a new Chat]` 之后）；`interval = 1` 是原版特判（每轮都插，连一句用户消息都没有也插），否则 `用户消息数 % interval == 0` 才插；role 三选一。界面在会话配置 →「作者注」。位置三档都做了（`IN_PROMPT` 紧跟主提示词 / `IN_CHAT` 默认 / `BEFORE_PROMPT` 在主提示词之前，夹具 `P1-7-an-pos-0` `-pos-2`）。**未做**：参与世界书扫描（`allowWIScan`）、按角色的 AN（character notes） | `public/scripts/authors-note.js` |
 | P1-8 | 人设 / 用户名 / 名称宏 | 🟨 | fixture:P1-8-persona-prompt（2026-11-27 录：人设描述是**一条独立的 system 消息**，位置由 `prompt_order` 的 `personaDescription` 决定 —— 默认预设里在 `worldInfoBefore` 之后、`charDescription` 之前；`{{user}}` 展开成人设名）。多人设 + 三级（会话 > 卡 > 全局默认），设置 → 人设；描述为空时那一段不发。**未做**：人设头像、按角色锁定人设（原版 `locked.character`） | `public/scripts/personas.js`、`openai.js` |
-| P1-9 | 聊天导入导出（含群聊），与 PC 版互转 | ⬜ | fixture:P1-9-io | `src/endpoints/chats.js` |
+| P1-9 | 聊天导入导出（含群聊），与 PC 版互转 | 🟨 | **单聊已做**：`.jsonl` 导出（末条带 swipe 备选）+ 导入（日期原样、swipe 一起进），见 P0-7；**群聊格式未做**（等 P2-1 的数据模型），PC 版互通靠 P0-7 的格式夹具 | `src/endpoints/chats.js` |
 | P1-12 | 消息显示格式：Markdown 强调 + 包裹标签清洗 | ✅ | **只影响显示**（存档/导出/请求/提示词都是原文）。两组**只读内置正则**（设置→正则「内置」，可关，关掉=原文）：① 白名单包裹标签（`</content>` / `<output>` / `<response>` / `<message>` / `<text>` / `<answer>`）；② 强调：`**粗**` / `*斜*` / `_斜_`。强调语义用 fixture:P1-12-inline-markup 对齐（同一文本先过原版 `showdown` + `showdown-underscore` 渲染，再比 `<em>`/`<strong>`/`<br>` 的位置）。渲染只认 `<i> <em> <b> <strong> <br>`，其他标签原样显示；不渲染列表/标题等完整 Markdown | `public/script.js`（messageFormatting）、`public/scripts/showdown-underscore.js` |
 | P1-11 | 正则脚本（脚本数组 + placement + 捕获组替换） | 🟨 | fixture:P1-11-regex（7 条输入输出直接抄自原版 `getRegexedString()`）：全局/首次替换、`$1`/`$<name>`/`{{match}}`、trimStrings、disabled、promptOnly/markdownOnly、AI_OUTPUT。**不做的**：脚本编辑 UI（只在 PC 版写）、preset/scoped 脚本、`runOnEdit` 的编辑路径 | `public/scripts/extensions/regex/engine.js` |
 

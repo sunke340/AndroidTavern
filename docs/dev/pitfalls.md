@@ -1127,8 +1127,7 @@ IME 的退场有 200~300ms 动画，`imeVisible` 在动画**跑完**才变假 �
 
 修法（`core/generation` 的 `GenerationRound`）：提交权换成 `AtomicReference<CommitPhase>`
 （`Open → CAS → Writing → Closed`），**`cancel()` 只在抢到权之后**；写完库到提交界面这一段包
-`withContext(NonCancellable)`；输家什么都不做（连"已停止"都不写）。四条纪律见
-[plan-p0-settle.md](../plan-p0-settle.md) §2。
+`withContext(NonCancellable)`；输家什么都不做（连"已停止"都不写）。四条纪律写在 `core/generation` 的 `GenerationRound` 类注释里。
 
 配套一条：**迟到的 token 与"已发 N 条"状态都要校验 `activeRoundId`**，否则停止后还在路上的
 token 会把气泡又点亮。

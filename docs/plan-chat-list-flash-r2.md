@@ -1,6 +1,10 @@
 # 第二轮审查：聊天列表重构方案的技术可行性（2026-11-26 午后二轮）
 
-> 对象：`c917c58` 的 [plan-chat-list-flash.md](plan-chat-list-flash.md) + 另一位 AI 的补充意见。
+> **实施状态（2026-11-30）**：P0–P3 已交付（v165–v168 一带）；P4 只剩「删除/撤回的位移动画」
+> （判据 V7 要真机），其余（`prevKeys` 入场、`placementSpec` 门控、落库前 snap）已被后续批次吸收。
+> 本文其余部分是当时的设计依据，**只作历史读**；现状看 [status.md](dev/status.md)。
+>
+> 对象：`c917c58` 的第一轮方案（已删，`git log` 里可查）+ 另一位 AI 的补充意见。
 > 纪律：以 `c917c58` 的实际代码为准；不因"上一轮已经这么写了"就认可；标【证】= 代码/日志可读，
 > 【推】= 由代码推出，【验】= 必须真机。
 > 本轮结论对上一轮方案有 **4 处修订**（§3.6 / §4.3 / §6.3 / §10）和 **1 处事实更正**（§1"缺少的关键问题"第 1 条）。
@@ -351,7 +355,7 @@ t1 首 token：item(key="stream") 插入到 index 0
 
 | 批 | 内容 | 观感变化 | 依赖 |
 |---|---|---|---|
-| **P0 数据一致性** | 提交权仲裁（`AtomicReference<CommitPhase>`，取代 `written`）+ 四类失败语义 + `replaceMessage` 单事务。**定稿设计见 [plan-p0-settle.md](plan-p0-settle.md)**（含 21 条纯 JVM 用例） | 无 | — |
+| **P0 数据一致性** | 提交权仲裁（`AtomicReference<CommitPhase>`，取代 `written`）+ 四类失败语义 + `replaceMessage` 单事务。**定稿实现见 `core/generation` 的 `GenerationRound`**（含 21 条纯 JVM 用例） | 无 | — |
 | **P1 行模型地基** | `ChatRow(uiKey, role, content, dbId)` + `Inflight(roundId, sessionId, uiKey, targetDbId, text)`；`rows`/`transcript` getter；`displayRows`；单一 `RowItem` 渲染入口；删除/撤回/翻版本改按 `dbId`；K1–K5 注释 + `newUiKey()` | **零回归**（口径见下） | P0 |
 | **P2 占位行 + 回底** | 用户行与占位行同一帧；`scrollToItem`/`animateScrollToItem` 分档；`imeVisibleNow` 挪位；`ui-map.md` 词条 | 发送/继续立刻出气泡并回底；占位气泡带**呼吸点**（§13.2） | P1 |
 | **P3 重新生成就地替换 + 高度守恒** | 删 `ReplaceTarget`/`restore`/`lastSwipes` 摘放/`streamingRegenerate`；行内动作行与版本条常驻占位；光标改固定尺寸 `Box` | 同一个气泡**平滑收缩**（`animateContentSize`，§13.1）再长出来 | P1 |

@@ -20,9 +20,13 @@ core/
   preset/                  :core:preset            纯 JVM  预设/采样参数模型
   ai/                      :core:ai                纯 JVM  provider 适配、SSE、取消（入口 ChatCompletionClient）
 feature/
-  chat/ character/ lorebook/ preset/ settings/     Compose 界面
-data/                      :data                    Room、DataStore、SAF、Keystore
+  chat/ character/ lorebook/ preset/ settings/     Compose 界面（**目标形状，尚未拆出**）
+data/                      :data                    手写 SQLite、SAF、Keystore、仓库实现
 ```
+
+> **现状（2026-11-30）**：`:feature:*` 还没有建出来（`feature/` 是空目录），界面全在 `:app`；
+> `:data` 用的是手写 `SQLiteOpenHelper`（[ADR 0003](../adr/0003-sqlite-over-room.md)），不是 Room。
+> 下面 §4 / §5 写的是**新增界面或新增模块时该长成什么样**，不是已落地的现状。
 
 **`core/preset` 与 `core/ai` 为什么也在 `core`**：OkHttp 是纯 JVM 库，模型与请求构造不需要 Context。留在这里就能在本机（1.7GB、无 SDK）跑单测，这是本项目唯一可行的验证回路。
 
@@ -57,7 +61,7 @@ data/                      :data                    Room、DataStore、SAF、Key
 
 ## 4. `feature` 的形状
 
-一律 MVVM + 单向数据流，**禁止在 Composable 里直接摸 Room / 文件 / 网络**：
+一律 MVVM + 单向数据流，**禁止在 Composable 里直接摸 SQLite / 文件 / 网络**：
 
 ```
 ChatScreen.kt        @Composable，只读 UiState、发 Event
@@ -70,7 +74,7 @@ ChatUseCase.kt       会话级编排（生成、swipe、重试），依赖 repos
 
 ## 5. `data` 的形状
 
-- Room：`CharacterEntity / MessageEntity / LorebookEntity / PresetEntity` + DAO + migration。
+- 手写 SQLite：`SQLiteOpenHelper` + 显式 schema / 迁移（ADR 0003），不用 Room / DAO 注解。
 - 文件：导入导出走 SAF（`ACTION_OPEN_DOCUMENT`），`FileStore` 接口在 `data`，实现在 `data`。
 - 密钥：`KeystoreSecretStore`，**任何明文都不落盘、不进日志**。
 - 仓库接口**定义在 `data`**（`CharacterRepository` 等），实现放 `data/impl/`。`feature` 只看到接口。

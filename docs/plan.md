@@ -53,19 +53,19 @@ ST 1.19.1 有 82 个前端模块、46 个 server endpoint，全量复刻不现�
 ## 3. 工程结构
 
 ```
-:app      Compose 入口、导航、DI 装配
-:core:*   纯 JVM：card-format / chat-format / prompt / lorebook / tokenizer / preset / ai
-:feature:* Compose 界面：chat / character / lorebook / preset / settings
-:data     Room、DataStore、SAF、Keystore、仓库实现
+:app      Compose 入口、导航、DI 装配（**界面目前都在这里**）
+:core:*   纯 JVM：card-format / chat-format / prompt / lorebook / tokenizer / preset / ai / regex / generation
+:feature:* （**尚未拆出**，空目录；目标形状见 dev/layout.md §4）
+:data     手写 SQLite（ADR 0003，不用 Room）、SAF、Keystore、仓库实现
 ```
 
 原则：`core:*` 全部**纯 JVM**（不 import android.*），这样 90% 的兼容性逻辑能在这台 1.7GB 的机器上跑单测，不需要真机。
 
 **模块职责、依赖方向、每个模块内部的包结构、新增模块的判据，全部在 [dev/layout.md](dev/layout.md)**，此处不重复。
 
-技术栈：Kotlin 2.x、Compose Material3、Room、DataStore、kotlinx.serialization、OkHttp(+SSE)、Coil、WorkManager、jtokkit、EncryptedSharedPreferences；DI 先手写（省编译时间，这台机器经不起注解处理）。
+技术栈（**实际在用的**）：Kotlin 2.1.20、Compose Material3（BOM 2024.12.01）、手写 `SQLiteOpenHelper`（ADR 0003）、kotlinx.serialization、OkHttp(+SSE)、jtokkit、`sh.calvin.reorderable`；DI 手写（省编译时间，这台机器经不起注解处理）。Room / DataStore / Coil / WorkManager 都**没有引入**，要加先论证。
 
-**存储决策**：DB 为准（Room），JSONL 只在导入/导出时生成。不要学 ST 直接拿 JSONL 当数据库——手机上频繁追加会掉电、掉性能。
+**存储决策**：DB 为准（手写 SQLite，见 [ADR 0003](adr/0003-sqlite-over-room.md)），JSONL 只在导入/导出时生成。不要学 ST 直接拿 JSONL 当数据库——手机上频繁追加会掉电、掉性能。
 
 ---
 
@@ -81,6 +81,10 @@ ST 1.19.1 有 82 个前端模块、46 个 server endpoint，全量复刻不现�
 | **M5** | 正则脚本、STscript 子集、向量记忆、本地模型 | 长期 | 按需 |
 
 M1 结束就已经是"能用的私人酒馆"，之后每一步都是加法。
+
+**进度（2026-11-30，细节以 [compat-matrix.md](compat-matrix.md) 为准）**：M0 / M1 已达成；
+M2 基本达成（世界书、预设、prompt_order、token 计数；**上下文预算裁剪未做**）；
+M3 的 swipe / 编辑 / 回退已做，**群聊与全格式互转未做**；M4 / M5 未开始。
 
 ---
 
@@ -104,8 +108,8 @@ M1 结束就已经是"能用的私人酒馆"，之后每一步都是加法。
 | 世界书递归/组权重 | 6000 行 JS，边界条件多 | MVP 先做「关键字 + 常数 + 插入位置/深度 + 概率」，递归/group/sticky 放 M2 后半 |
 | PNG 写回 | 重编码会毁掉原图；必须继承所有 chunk 只改写 `chara`/`ccv3` | 手写 chunk 级读写，别用 Bitmap 重存 |
 | 后台生成被系统杀 | Android 14 前台服务类型限制 | `dataSync` 类型 + 通知；或"生成中断可续"的语义 |
-| 长上下文内存 | 手机 JS/JSON 大对象易 OOM | 流式解析 JSONL、消息分页加载 |
-| API Key 安全 | 明文落盘 | Keystore + EncryptedSharedPreferences，导出时提示 |
+| 长上下文内存 | 手机 JS/JSON 大对象易 OOM | 流式解析 JSONL；**消息分页已做**（首屏 50 + 上滑加载）；**按上下文预算截断未做**（发送时读全量历史） |
+| API Key 安全 | 明文落盘 | Android Keystore（AES-GCM），导出时提示 |
 
 ---
 

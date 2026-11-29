@@ -274,7 +274,7 @@ LICENSE，结果是**当前 APK 里一份许可文本都没有**。补齐只能�
 2. `jtokkit` 仓库 LICENSE 的版权行（GitHub raw 取不到，可能要读源码头或 README）。
 3. 内置 Seraphina 卡的上游许可：ST 主仓 AGPL 是否覆盖 `default/content/`，还是内容仓库的保留条款优先。
 4. ~~`assets/cards/synthetic.png` 是否真为自制~~ → 已随包删除；现在的演示卡由脚本生成，可复现。
-5. 若将来加 Room / Coil / WorkManager（[docs/plan.md](../plan.md) 技术栈里列了），本文件的清单要同步增补。
+5. 若将来加 Coil / WorkManager 之类的新库，本文件的清单要同步增补（`docs/plan.md` 已按实际依赖改过，Room 本来就没引入）。
 
 ---
 

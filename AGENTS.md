@@ -2,9 +2,10 @@
 
 原生安卓「酒馆」：Kotlin + Compose 重写 SillyTavern 1.19.1，兼容其**文件格式**与**提示词行为**。
 单 APK、单进程、无服务端、无 WebView（[ADR 0002](docs/adr/0002-single-process.md)）。
-**现状（2026-11-24）**：M1 已可用（导卡/聊天/流式/开场白/落库/Key 加密/主题/日志导出），
-P1-5 预设与 prompt_order 已被用户验收，当天还修完启动、世界书、详情页导航与聊天串流一批细节。
-接手先看 [接手卡](docs/handoff/2026-11-29-after-b6.md)，当前进度见 [docs/dev/status.md](docs/dev/status.md)。
+**现状（2026-11-30）**：M1 可用（导卡/聊天/流式/开场白/落库/Key 加密/主题/日志导出）；
+世界书、预设与 prompt_order、人设、作者注、正则均已接上并有夹具；`ChatViewModel` 拆分
+（B0–B5-4）与消息分页（B6）刚收尾。接手先看 [接手卡](docs/handoff/2026-11-29-after-b6.md)，
+当前进度见 [docs/dev/status.md](docs/dev/status.md)。
 
 ## TL;DR — 违反即改动无效
 
@@ -28,8 +29,8 @@ P1-5 预设与 prompt_order 已被用户验收，当天还修完启动、世界�
 ```
 app/        Compose 入口 + 全部界面 + DI 装配（**目前界面就在这里**，见下）
 feature/    ⚠️ **空目录**（只有 AGENTS.md，0 个 kt 文件）；界面没有拆进来，别当成已存在
-data/       Room、DataStore、SAF、Keystore、仓库实现
-core/       纯 JVM 内核：card-format / chat-format / prompt / lorebook / tokenizer / preset / ai
+data/       手写 SQLite（ADR 0003，不用 Room）、SAF、Keystore、仓库实现
+core/       纯 JVM 内核：card-format / chat-format / prompt / lorebook / tokenizer / preset / ai / regex / generation
 docs/       plan（方向）· compat-matrix（进度）· adr（决策）· dev（怎么搭）
 tools/      开发脚本（检查、夹具、引导）——产品代码不得依赖
 fixtures/   golden 夹具；命名 `P<档>-<号>-<case>.json`，与矩阵 ID 对齐
@@ -95,19 +96,16 @@ node tools/fixture/capture.mjs --out fixtures/expected/<ID>.json
 | 具体怎么跑 / 怎么发 / 怎么救 | [docs/dev/runbook.md](docs/dev/runbook.md) |
 | **接手卡（压缩上下文 / 换人时先读这个）** | [docs/handoff/2026-11-29-after-b6.md](docs/handoff/2026-11-29-after-b6.md)（**一次交接一份**，新的一律写 `docs/handoff/YYYY-MM-DD-<主题>.md`；内容：正在悬着的事、待验清单、出包循环） |
 | **当前状态与下一步** | [docs/dev/status.md](docs/dev/status.md)（**只写现状，每次整篇重写**；不是规则，别当硬性要求引用） |
-| 可复用资源盘点、目录分层、分轮整理计划 | [docs/dev/structure-audit.md](docs/dev/structure-audit.md) |
-| **架构审计（2026-11-26，只读）**：实际架构模式、职责边界、God Class/并发/安全/技术债清单 | [docs/dev/architecture-audit.md](docs/dev/architecture-audit.md) |
-| **第三方依赖与许可审计（2026-11-26，只读）**：用了哪些库、许可义务、缺 LICENSE/NOTICE、内置卡来源 | [docs/dev/third-party-audit.md](docs/dev/third-party-audit.md) |
+| 可复用资源盘点、目录分层（**2026-11-24 快照**，结论仍有效） | [docs/dev/structure-audit.md](docs/dev/structure-audit.md) |
+| **架构审计（2026-11-26 快照，只读）**：架构模式、职责边界、God Class/并发/技术债清单；**行数以代码为准** | [docs/dev/architecture-audit.md](docs/dev/architecture-audit.md) |
+| **第三方依赖与许可审计（2026-11-26 快照，只读）**：用了哪些库、许可义务、缺 LICENSE/NOTICE | [docs/dev/third-party-audit.md](docs/dev/third-party-audit.md) |
 | **群聊（P2-1）方案草稿**（夹具已录、代码未动） | [docs/plan-group-chat.md](docs/plan-group-chat.md) |
 | **消息分页（B6）设计与实施**（S1/S2/S3 全部交付） | [docs/plan-message-paging.md](docs/plan-message-paging.md) |
 | **`ChatViewModel` 拆分**（B0…B5-4 **全部交付**，棘轮 3265 / 469） | [docs/plan-chatviewmodel-split.md](docs/plan-chatviewmodel-split.md) |
-| ~~语音输入改内置离线识别~~（**已作废**：功能已删，输入法自带语音转文字） | [docs/plan-voice-offline.md](docs/plan-voice-offline.md) |
-| **聊天列表动画/消息生命周期：代码级审查 + 重构方案（2026-11-26，等拍板）** | [docs/plan-chat-list-flash.md](docs/plan-chat-list-flash.md) |
-| **聊天列表重构：第二轮技术审查（5 处修订，以此为准）** | [docs/plan-chat-list-flash-r2.md](docs/plan-chat-list-flash-r2.md) |
+| **聊天列表重构：技术审查 + 批次设计**（P0–P3 已交付；P4 只剩删除/撤回位移动画） | [docs/plan-chat-list-flash-r2.md](docs/plan-chat-list-flash-r2.md) |
 | **UI 地图与词表**（用户怎么叫、代码叫什么；对不上就问，不猜） | [docs/ui-map.md](docs/ui-map.md) |
 | **UI 不变量规格**（必须成立什么 + 三批防回归计划；脚本管结构、清单管观感） | [docs/ui-invariants.md](docs/ui-invariants.md) |
 | **历史踩坑与细节**（为什么是这个数字、试过哪几条路） | [docs/dev/pitfalls.md](docs/dev/pitfalls.md) |
-| 夜间那一轮的计划与结果（历史） | [docs/plan-overnight.md](docs/plan-overnight.md) |
 | 决策与理由 | [docs/adr/](docs/adr/) |
 | 本机能力边界（实测） | [docs/environment.md](docs/environment.md) |
 
