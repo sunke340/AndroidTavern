@@ -345,7 +345,7 @@ data class UiState(
     val personas: List<Persona> = emptyList(),
     /** 全局默认人设；null = 没有默认，`{{user}}` 退回 "User"。 */
     val personaDefaultId: String? = null,
-    /** 全局气泡字号（sp，只影响聊天页气泡正文）。会话/卡级可在它之上覆盖。 */
+    /** 全局气泡字号（sp，聊天页气泡与输入框正文共用）。会话/卡级可在它之上覆盖。 */
     val bubbleFontSize: Float = DefaultBubbleFontSize,
     val themePreset: ThemePreset = ThemePreset.Violet,
     val themeMode: ThemeMode = ThemeMode.Follow,

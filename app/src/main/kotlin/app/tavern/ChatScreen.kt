@@ -1536,6 +1536,8 @@ private fun ChatInputBar(
                         value = state.input,
                         onValueChange = viewModel::onInputChange,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            // 输入框跟气泡同一个生效字号（三级：会话 > 卡 > 全局），别再各写一套
+                            fontSize = state.effectiveBubbleFontSize.sp,
                             color = MaterialTheme.colorScheme.onSurface,
                         ),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -1555,7 +1557,9 @@ private fun ChatInputBar(
                             if (state.input.isEmpty()) {
                                 Text(
                                     "说点什么",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = state.effectiveBubbleFontSize.sp,
+                                    ),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -1580,8 +1584,12 @@ private fun ChatInputBar(
                         viewModel.stop()
                     },
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 6.dp, bottom = 6.dp),
+                        // 收起态（extraHeight = 0）按钮在胶囊里**正中**；展开时按多出来的那半行下移，
+                        // 回到"贴底 6dp"（胶囊下沿不动是展开动画定的，别改）。位移跟 extraHeight
+                        // 同一条动画，所以展开/收起途中按钮不会跳。
+                        .align(Alignment.CenterEnd)
+                        .offset(y = (extraHeight / 2 - 2.dp).coerceAtLeast(0.dp))
+                        .padding(end = 6.dp),
                 )
 
                 // 左下模型钮：展开后出现（淡入 + 放大），位置固定

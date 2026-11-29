@@ -20,6 +20,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 
 /**
@@ -35,6 +37,8 @@ import androidx.compose.ui.unit.dp
 fun CardEditScreen(state: UiState, viewModel: ChatViewModel) {
     val detail = state.detail
     val glass = state.visualEffects.effective() == VisualEffects.Glass
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
 
     if (detail == null) {
         GlassDetailScaffold(
@@ -93,7 +97,12 @@ fun CardEditScreen(state: UiState, viewModel: ChatViewModel) {
             CapsuleIcon(
                 icon = Icons.Filled.Check,
                 contentDescription = "保存",
-                onClick = { showSaveChoice = true },
+                onClick = {
+                    // 弹窗是独立浮层，输入框的焦点不会自己让出来 —— 先收键盘再问「覆盖 / 新建」
+                    focusManager.clearFocus()
+                    keyboard?.hide()
+                    showSaveChoice = true
+                },
             )
         },
     ) { padding ->

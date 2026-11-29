@@ -2542,7 +2542,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * 按 placement 跑正则脚本。
      *
      * 原版对用户输入是**在进聊天记录之前**改写（所以历史里存的就是改写后的文本），
-     * 对模型输出只改显示、不改存档。宏（`{{char}}` / `{{user}}`）在这里注入。
+     * 对模型输出只改显示、不改存档。宏（`{{char}}` / `{{user}}` = 生效人设名）在这里注入。
      */
     private fun applyRegex(text: String, placement: RegexPlacement, card: CharacterCard): String {
         // 用"生效中"的那份：会话/卡可能把某些脚本关了，显示与输入必须读同一个集合
@@ -2550,7 +2550,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (scripts.isEmpty() || text.isEmpty()) return text
         val engine = RegexEngine(
             substitute = { value ->
-                value.replace("{{char}}", card.name).replace("{{user}}", "User")
+                value.replace("{{char}}", card.name).replace("{{user}}", _state.value.effectiveUserName)
             },
         )
         return engine.applyAll(scripts, text, placement)

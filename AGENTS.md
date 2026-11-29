@@ -84,6 +84,9 @@ node tools/fixture/capture.mjs --out fixtures/expected/<ID>.json
 
 `area` ∈ `core-prompt` `core-lorebook` `feature-chat` `data` `docs` `ci` `tools`。正文中文，标识符英文。不写"改了什么"的流水账。
 
+**不出 APK 就不推 GitHub**（2026-11-30 用户定）：纯文档、或还不打算出包的改动先留在本地，
+等这一批真要出包时一次 `push`（main + tag 一起推）。别为了存档单独跑一轮 CI。
+
 ## 文档地图（设计细节都在这里，别往本文件堆）
 
 | 想找 | 去哪 |

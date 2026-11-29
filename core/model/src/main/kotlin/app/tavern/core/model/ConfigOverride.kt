@@ -48,7 +48,7 @@ public data class ConfigOverride(
     public val builtinDisabled: Set<String>? = null,
     /**
      * 聊天气泡字号（sp）：null = 跟随上级。三级：会话 > 卡 > 全局（用户 2026-11-26 第 6 条）。
-     * 只影响聊天页气泡正文的显示，不改存档、导出与提示词。
+     * 只影响聊天页气泡与输入框正文的字号（显示层），不改存档、导出与提示词。
      */
     public val bubbleFontSize: Float? = null,
     /**
