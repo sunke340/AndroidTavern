@@ -459,8 +459,18 @@ Key 防抖时长不变。**单测**：不可得（依赖仓库）；只能真机
 | **B5-2a** `NavState` 第一刀 | ✅ 完成，CI 绿 | `apk-m238` | VM +5（3,348）、State +15（435）：`nav = it.nav.copy(...)` 包装 | 6 个字段：`screen` / `chatOpen` / `returnToSessionsOnClose` / `settingsPage` / `showCardPicker` / `galleryOpen` |
 | **B5-2b** `NavState` 第二刀 | ✅ 完成 | tag **`apk-m239`** | VM 非空行 **3112 持平**；State 435 → **426** | 7 个下钻上下文字段（`detailCardId` / `detailTab` / `cardConfigPage` / `configPicker` / `sessionConfigOpen` / `worldBookView` / `worldBookEntry`，77 处引用）；`UiState` 里只剩 `detail`（数据，不是导航） |
 | **B5-3** `ConfigState` 分组 | ✅ 完成，CI 绿 | `0f27410`（`e9cbb10` 红后修），tag **`apk-m240`** | VM 非空行 **3127**（+15）、State **438**（+12） | 10 个字段：连接三项（baseUrl/apiKey/model）+ 采样五项（原文）+ 两级覆盖（session/cardOverride）；`effective*` 仍留在 `UiState` 上，只把读的源头改成 `config.*` |
-| B5-4 `GenState` | ⬜ **下一批** | — | — | 行 / 流式 / 揭示 / 通知（引用最多）；**做完后重定棘轮基线** |
+| **B5-4** `GenState` 分组 | ✅ 完成，CI 绿 | tag **`apk-m241`** | VM 非空行 **3138**、State **453**；**基线已重定** | 7 个字段：`rows` / `inflight` / `collapse` / `lastSwipes` / `lastSwipeId` / `revealSpeed` / `notice`（160 处引用）；`status` / `scrollToBottomSignal` / `requestPreview` / `showRequest` 留在 `UiState`（界面反馈，不是这一轮生成的状态） |
 | B6 分页 | ⬜ 未开始（需先设计） | — | — | — |
+
+**B5-4 的交付记录（四个值，2026-11-29）**：commit `e5043d8`｜tag `apk-m241`｜
+tag release 资产 sha256 `6b2ac8c959a0a7b1d5e8b9e4eb25a512915cc8c2536d4c66f6f55c2e33a89eba`（本机复算一致）｜
+`BUILD_ID` 读数 = `e5043d80fc41204ef5e95c133bc83a209a9b9ecf`（`classes17.dex`）；签名指纹一致。
+⚠️ 真机验收**未做**，五条（发送 / 停止 / 重新生成 / 切 swipe / 撤回）在 [status.md](dev/status.md)。
+
+**B5 全组收尾（2026-11-29）**：B5-0 起 8 批全部交付，`UiState` 只剩**不属于任何一组**的字段 +
+五个分组（`gen` / `config` / `edit` / `nav`）+ 生效值 getter。棘轮从 3,523 落到 **3138 / 453**。
+**这一批之后基线重定**：没有分组脚手架可加了，再涨就是真回归（多写了逻辑）。
+剩下的唯一结构债是 `:app` 编不了 —— 只能靠 CI 编译 + 真机冒烟。
 
 **B5-3 的交付记录（四个值，2026-11-29）**：commit `0f27410`｜tag `apk-m240`｜
 tag release 资产 sha256 `48bd4a027cb44087b0c2c06bfbb6d818da8d9ac629b90a3ca2aa184a3df81285`（本机复算一致）｜
