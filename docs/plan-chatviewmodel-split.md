@@ -463,7 +463,7 @@ Key 防抖时长不变。**单测**：不可得（依赖仓库）；只能真机
 | **B5-2b** `NavState` 第二刀 | ✅ 完成 | tag **`apk-m239`** | VM 非空行 **3112 持平**；State 435 → **426** | 7 个下钻上下文字段（`detailCardId` / `detailTab` / `cardConfigPage` / `configPicker` / `sessionConfigOpen` / `worldBookView` / `worldBookEntry`，77 处引用）；`UiState` 里只剩 `detail`（数据，不是导航） |
 | **B5-3** `ConfigState` 分组 | ✅ 完成，CI 绿 | `0f27410`（`e9cbb10` 红后修），tag **`apk-m240`** | VM 非空行 **3127**（+15）、State **438**（+12） | 10 个字段：连接三项（baseUrl/apiKey/model）+ 采样五项（原文）+ 两级覆盖（session/cardOverride）；`effective*` 仍留在 `UiState` 上，只把读的源头改成 `config.*` |
 | **B5-4** `GenState` 分组 | ✅ 完成，CI 绿 | tag **`apk-m241`** | VM 非空行 **3138**、State **453**；**基线已重定** | 7 个字段：`rows` / `inflight` / `collapse` / `lastSwipes` / `lastSwipeId` / `revealSpeed` / `notice`（160 处引用）；`status` / `scrollToBottomSignal` / `requestPreview` / `showRequest` 留在 `UiState`（界面反馈，不是这一轮生成的状态） |
-| **B6 分页** | ✅ **S1/S2/S3 全部交付** | `apk-m242` / `apk-m244`；S3 随 `apk-m245` 待验 | — | [plan-message-paging.md](plan-message-paging.md)：生成路径读全量 → 首屏 50 + 上滑加载 → 失败重试/对账 |
+| **B6 分页** | ✅ **S1/S2/S3 全部交付并验收** | `apk-m242` / `apk-m244` / `apk-m245` | — | [plan-message-paging.md](plan-message-paging.md)：生成路径读全量 → 首屏 50 + 上滑加载 → 失败重试/对账 |
 
 **B5-4 的交付记录（四个值，2026-11-29）**：commit `e5043d8`｜tag `apk-m241`｜
 tag release 资产 sha256 `6b2ac8c959a0a7b1d5e8b9e4eb25a512915cc8c2536d4c66f6f55c2e33a89eba`（本机复算一致）｜

@@ -4,7 +4,7 @@
 单 APK、单进程、无服务端、无 WebView（[ADR 0002](docs/adr/0002-single-process.md)）。
 **现状（2026-11-30）**：M1 可用（导卡/聊天/流式/开场白/落库/Key 加密/主题/日志导出）；
 世界书、预设与 prompt_order、人设、作者注、正则均已接上并有夹具；`ChatViewModel` 拆分
-（B0–B5-4）与消息分页（B6）刚收尾。接手先看 [接手卡](docs/handoff/2026-11-29-after-b6.md)，
+（B0–B5-4）与消息分页（B6）都已交付并验收。接手先看 [接手卡](docs/handoff/2026-11-29-after-b6.md)，
 当前进度见 [docs/dev/status.md](docs/dev/status.md)。
 
 ## TL;DR — 违反即改动无效
@@ -100,7 +100,7 @@ node tools/fixture/capture.mjs --out fixtures/expected/<ID>.json
 | **架构审计（2026-11-26 快照，只读）**：架构模式、职责边界、God Class/并发/技术债清单；**行数以代码为准** | [docs/dev/architecture-audit.md](docs/dev/architecture-audit.md) |
 | **第三方依赖与许可审计（2026-11-26 快照，只读）**：用了哪些库、许可义务、缺 LICENSE/NOTICE | [docs/dev/third-party-audit.md](docs/dev/third-party-audit.md) |
 | **群聊（P2-1）方案草稿**（夹具已录、代码未动） | [docs/plan-group-chat.md](docs/plan-group-chat.md) |
-| **消息分页（B6）设计与实施**（S1/S2/S3 全部交付） | [docs/plan-message-paging.md](docs/plan-message-paging.md) |
+| **消息分页（B6）设计与实施**（S1/S2/S3 全部交付并验收） | [docs/plan-message-paging.md](docs/plan-message-paging.md) |
 | **`ChatViewModel` 拆分**（B0…B5-4 **全部交付**，棘轮 3265 / 469） | [docs/plan-chatviewmodel-split.md](docs/plan-chatviewmodel-split.md) |
 | **聊天列表重构：技术审查 + 批次设计**（P0–P3 已交付；P4 只剩删除/撤回位移动画） | [docs/plan-chat-list-flash-r2.md](docs/plan-chat-list-flash-r2.md) |
 | **UI 地图与词表**（用户怎么叫、代码叫什么；对不上就问，不猜） | [docs/ui-map.md](docs/ui-map.md) |
