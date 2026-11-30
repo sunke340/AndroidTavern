@@ -16,7 +16,10 @@
   长出来，中间就可能会出现各种不适配，包括重叠、绘制阴影"）：两个节点 = 两条生命周期，
   任何一帧都可能两层都在（双 rim/双影/重叠）或都不在（闪）；图标属于页头那颗圆，
   面板里没有图标 → 屏幕上会短暂剩一颗空白玻璃圆。**不是参数问题，是结构问题。**
-- **下一件事**：真机复验一个节点的手感 + 曲线（`Motion.Morph` 仍是 360ms `FastOutSlowIn`）。
+- **`apk-m260` 又修了一处**：着色器原来按 `onSizeChanged` 的**上一帧**尺寸画 SDF → 形变时
+  亮线缩在面板边缘里面约 7dp（120Hz 一帧的位移量）。现在 layout 阶段写字段、draw 阶段读它
+  （`layerSizeInto` + `LiquidEffectCache`），SDF 与面板永远同帧同尺寸。
+- **下一件事**：真机复验"亮线贴边" + 曲线（`Motion.Morph` 仍是 360ms `FastOutSlowIn`）。
 
 ## 现在的实现（不要退回两节点）
 
@@ -43,6 +46,10 @@ GlassDetailScaffold
 | 材质 | 全程共享 `LiquidGlassSpec.Default`；面浓度靠 `fillColor alpha = 0→0.487` |
 | 收回 | 同一个 `Animatable` 反向（`MorphRetract=240ms`），落地后才 `finishClose()` 清 items |
 | 日志 | `胶囊菜单形变 起点/终点 … 节点=同一个 投影=跟随`、`完成 帧=N 实耗=…ms`（**真帧计数**，不是重组次数）、`收回 240ms` |
+
+**着色器几何的唯一入口**：`GlassSurface` 里的 `layerSizeInto(...)` + `LiquidEffectCache`。
+尺寸**不许**再从 `onSizeChanged` 的 state 拿（那会慢一帧，形变/键盘展开时都看得出来）；
+重建条件 = 尺寸 / `shape` / `tint` / `spec` 任一变化，静止时一次都不建。
 
 **入口守卫**：[docs/ui-invariants.md](../ui-invariants.md) 的 INV-11 现在盯四条 ——
 `CapsuleMorphHost(` 只许出现在 `CapsuleMenu.kt`/`DetailPage.kt`；两个 `CompositionLocalProvider`
@@ -171,6 +178,9 @@ $FF -i f.png -f rawvideo -pix_fmt rgb24 f.raw
 - 怀疑"面越实越明显"之前，先量一个**面更实**的表面（动作单 0.66，且 `shadow = false`）：
   它干净 → 说明不是着色器那圈。
 - 不要把参考说成"实心白卡"——它也是液态玻璃。
+- **不要用 state 给着色器喂"当前尺寸"**：`onSizeChanged` 在 layout 里写 state、下一帧才生效。
+  形变/键盘动画每帧都在改尺寸，差一帧就是"高光比面板慢 7dp"（2026-12-01，`apk-m259` 的复验）。
+  正确做法见 `Glass.kt` 的 `layerSizeInto`：layout 写普通字段 → 同一帧 draw 读。
 - **不要再回到"两个节点拼一个形变"**：哪怕几何算得再准，交接那几帧必然出现
   "两层玻璃 / 一层都没有 / 图标归属不明"。按钮和菜单必须是同一个节点（INV-11 守着）。
   推论：也不要试图用 `SharedTransitionLayout` / 缩放图层来做这个形变 —— 着色器按**布局尺寸**

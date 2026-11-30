@@ -289,6 +289,11 @@ MainScreen（Destination + PageStack）
   要模糊就挂 `Modifier.blur` / `Modifier.graphicsLayer { renderEffect = … }`，让效果跟着节点活到渲染完。
 - **糊谁就把那个节点放大一圈**：离屏缓冲边缘按 clamp 收敛，节点和被糊区域一样大时会出直纹。
   `expandForBlur(pad)` 负责这个，多出来的由外层胶囊 `clip` 裁掉。
+- **给着色器喂"当前尺寸"不能用 `onSizeChanged` 的 state**（2026-12-01）：它在 layout 里写 state，
+  要下一帧重组才生效 —— 静止时看不出来，一旦**每帧改尺寸**（胶囊形变、输入区随键盘展开），
+  SDF 就永远慢一帧。120Hz 上形变峰值一帧约 7dp，表现是"亮线缩在面板边缘里面、和面板不贴合"。
+  正确做法：`Modifier.layout` 里把尺寸写进**普通字段**，同一帧的 `graphicsLayer` 块里读它建效果
+  （见 `Glass.kt` 的 `layerSizeInto` / `LiquidEffectCache`）。
 - **`positionInWindow` 量在没有 padding 的那层上**：同一个 LayoutNode 上带 padding 时报的是外框，
   坐标会偏。外壳管留白/阴影，胶囊本体单独一层。
 - **边缘高光是一圈"宽带"，不是一条线**：`RimLayers` 由外向内叠 4 层
