@@ -306,8 +306,10 @@ private fun DetailHeader(
     // 菜单开着时让**整颗动作胶囊**淡出（不是只藏图标）：菜单第一帧就是同一颗圆的形状与尺寸，
     // 交接期间圆不该还留在原地（2026-12-01 真机回执第 7 条）。
     val capsuleMenu = LocalCapsuleMenu.current
+    // 收回阶段（`isClosing`）就把胶囊淡回来：面板缩到圆的大小时正好接上，
+    // 不至于"面板没了、圆才慢慢出现"。
     val actionAlpha = animateFloatAsState(
-        targetValue = if (capsuleMenu.isOpen) 0f else 1f,
+        targetValue = if (capsuleMenu.isOpen && !capsuleMenu.isClosing) 0f else 1f,
         animationSpec = tween(Motion.Fast, easing = Motion.Decelerate),
         label = "headerActionCapsule",
     )

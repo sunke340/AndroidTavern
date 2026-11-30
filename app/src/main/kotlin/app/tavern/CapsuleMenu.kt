@@ -53,11 +53,18 @@ class CapsuleMenuController {
     internal var spec: CapsuleMenuSpec? by mutableStateOf(null)
         private set
 
+    /** 正在收回：`spec` 还留着（面板要缩回胶囊），但逻辑上已经关了。 */
+    internal var closing by mutableStateOf(false)
+        private set
+
     /**
      * 菜单开着没有。页头拿它让**锚点胶囊整颗淡出**（只透明、不参与布局）：菜单的第一帧就是
      * 同一颗圆、同一档材质，交接期间圆不该还留在原地（2026-12-01 回执第 7 条）。
      */
     val isOpen: Boolean get() = spec != null
+
+    /** 收回动画进行中：页头据此把胶囊**淡回来**，等面板缩到圆的大小时正好接上。 */
+    val isClosing: Boolean get() = closing
 
     /**
      * 有没有宿主。没接上时 `show()` 什么都不画 —— 这是本模块最容易静默失败的地方
@@ -70,10 +77,21 @@ class CapsuleMenuController {
         // 锚点为空 = 页头还没把"那颗圆"量进来（或该页没接 LocalCapsuleAnchor）。
         // 宿主拿到零矩形会什么都不画 —— 留一行，否则真机上就是"点了没反应"。
         if (anchor.width <= 0f) AppLog.w("ui", "胶囊菜单锚点是空的（页头没量到动作圆）")
+        closing = false
         spec = CapsuleMenuSpec(anchor, items)
     }
 
+    /**
+     * 开始收回：面板先动画缩回胶囊，缩完由宿主调 [finishDismiss] 真正关掉。
+     * 已经关了/正在收的直接忽略（遮罩和条目点击都会走到这里）。
+     */
     fun dismiss() {
+        if (spec != null) closing = true
+    }
+
+    /** 收回动画结束：这时才把 spec 清掉，宿主随之退场。 */
+    internal fun finishDismiss() {
+        closing = false
         spec = null
     }
 }
@@ -112,8 +130,9 @@ fun GlassCapsuleMenuHost(
     val density = LocalDensity.current
     val menuWidth = 208.dp
     val widthPx = with(density) { menuWidth.toPx() }
-    val gapPx = with(density) { 6.dp.toPx() }
     val origin = contentOrigin()
+    // 收回阶段：面板要缩回去，但 `spec` 还留着；条目不再接受点击。
+    val closing = controller.isClosing
 
     // 起点 = 页头那颗玻璃圆本身（窗口坐标 → 宿主坐标）。尺寸是**布局尺寸**：按压放大
     // 是 GlassSurface 自己节点上的 graphicsLayer，借不到这里来，所以起点稳定。
@@ -122,13 +141,15 @@ fun GlassCapsuleMenuHost(
     val startWidthPx = spec.anchor.width
     val startHeightPx = spec.anchor.height
 
-    // 终点 = 菜单面板（贴按钮下沿、右对齐）。行高固定，高度算出来，第一帧就同时知道起止。
+    // 终点 = 菜单面板：**顶边与胶囊圆的上顶点相切**（用户 2026-12-01 定"走 C"）、右对齐到圆的右沿。
+    // 行高固定，高度算出来，第一帧就同时知道起止。
     val rowHeightPx = with(density) { MenuRowHeight.toPx() }
     val paddingPx = with(density) { 6.dp.toPx() }
     val targetWidthPx = widthPx
     val targetHeightPx = rowHeightPx * spec.items.size + paddingPx * 2
     val targetLeftPx = spec.anchor.right - origin.x - widthPx
-    val targetTopPx = spec.anchor.bottom - origin.y + gapPx
+    // 顶边 = 圆的顶边，全程不动：形变只有"向左展开 + 向下长高"，上边框一直咬在原位。
+    val targetTopPx = spec.anchor.top - origin.y
 
     // 形变 = **改布局尺寸 + 改圆角**（不是非等比缩放）。
     // 缩放做不出"第一帧是正圆"：面板 208×138，起点要 40×40，x/y 缩放比不同，同一个半径会被
@@ -138,7 +159,14 @@ fun GlassCapsuleMenuHost(
     // 真机日志里这种重建没有一次 ≥8ms，换几何正确值得。
     val morph = remember(spec) { Animatable(0f) }
     val frames = remember(spec) { intArrayOf(0) }
-    LaunchedEffect(spec) {
+    LaunchedEffect(spec, closing) {
+        if (closing) {
+            // 收回：面板缩回胶囊；缩完才让 spec 清掉，宿主随之退场。
+            AppLog.i("ui", "胶囊菜单收回 ${Motion.MorphRetract}ms")
+            morph.animateTo(0f, tween(Motion.MorphRetract, easing = Motion.Decelerate))
+            controller.finishDismiss()
+            return@LaunchedEffect
+        }
         AppLog.i(
             "ui",
             "胶囊菜单形变 起点=(${startLeftPx.roundToInt()},${startTopPx.roundToInt()} " +
@@ -156,7 +184,8 @@ fun GlassCapsuleMenuHost(
     fun lerp(from: Float, to: Float): Float = from + (to - from) * p
 
     val leftPx = lerp(startLeftPx, targetLeftPx)
-    val topPx = lerp(startTopPx, targetTopPx)
+    // 顶边不插值（= 圆的上顶点），只有宽度/高度/左沿在变
+    val topPx = targetTopPx
     val panelWidthPx = lerp(startWidthPx, targetWidthPx)
     val panelHeightPx = lerp(startHeightPx, targetHeightPx)
     // 圆角从"胶囊的圆"（高的一半）过渡到菜单的卡片圆角
@@ -212,6 +241,8 @@ fun GlassCapsuleMenuHost(
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
+                                            // 收回动画期间不再接受条目点击（遮罩还在，也不会点到页面）
+                                            enabled = !closing,
                                         ) {
                                             controller.dismiss()
                                             item.onClick()
