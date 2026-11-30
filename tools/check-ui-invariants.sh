@@ -157,11 +157,19 @@ for p in APP.glob('*.kt'):
 
 # ---- INV-11：胶囊菜单只能由骨架画，页面不许再回 DropdownMenu ----
 # 为什么：DropdownMenu 是独立窗口，采不到页面内容层 —— 一回去就是纯色板，玻璃白做。
-allowed_menu = {'CapsuleMenu.kt', 'MainScreen.kt', 'DetailPage.kt'}
+# 2026-12-01 起菜单不再是"第二个节点"：`CapsuleMorphHost` 画的是**按钮本身**，
+# 打开时同一个节点长成面板。所以宿主只许在 CapsuleMenu.kt（定义）与 DetailPage.kt（骨架）出现。
+allowed_menu = {'CapsuleMenu.kt', 'DetailPage.kt'}
 for p in APP.glob('*.kt'):
     text = blank_comments(p.read_text(encoding='utf-8'))
-    if 'GlassCapsuleMenuHost(' in text and p.name not in allowed_menu:
-        problems.append(f'INV-11: {p.name} 自己画了 GlassCapsuleMenuHost（只有骨架能画）')
+    if 'CapsuleMorphHost(' in text and p.name not in allowed_menu:
+        problems.append(f'INV-11: {p.name} 自己画了 CapsuleMorphHost（只有骨架能画）')
+    # 「两个节点交接」那套不许回来：LocalCapsuleAnchor 是给"页头画一颗、宿住再画一块"用的，
+    # actionAlpha 是页头那颗圆的淡出。它们一出现就说明又劈成两个表面了（必然重叠/双影）。
+    if 'LocalCapsuleAnchor' in text:
+        problems.append(f'INV-11: {p.name} 又用了 LocalCapsuleAnchor（胶囊必须是同一个节点，不做两层面交接）')
+    if p.name == 'DetailPage.kt' and 'actionAlpha' in text:
+        problems.append('INV-11: DetailPage 又给页头胶囊加了淡出（按钮不许淡出，它就是菜单本体）')
     # 页头胶囊的菜单一律走 CapsuleMenuController；DropdownMenu 只留给"列表页右上导入"这类
     # 非玻璃场景（世界书/正则/预设），聊天页与卡详情不许再出现。
     if p.name in {'ChatScreen.kt', 'CharacterDetailScreen.kt'} and 'DropdownMenu(' in text:
@@ -174,26 +182,39 @@ for p in APP.glob('*.kt'):
 detail_page = (APP / 'DetailPage.kt')
 if detail_page.exists():
     text = blank_comments(detail_page.read_text(encoding='utf-8'))
-    # 找"紧贴在 DetailHeader( 前面"的那个 provider：从 DetailHeader 往前找最近的
-    # CompositionLocalProvider(，再按括号配平取出它的实参。**不能**用正则一把梭：
-    # `[\s\S]*?` 会从文件里第一个 provider 一路吞到 DetailHeader，中间的输入区 provider
-    # 也带着这一行，于是"删掉了也判绿"（自测时抓到过）。
-    anchor = text.find('DetailHeader(')
-    open_at = text.rfind('CompositionLocalProvider(', 0, anchor) if anchor > 0 else -1
-    if open_at >= 0:
+
+    def provider_before(anchor_token):
+        r"""紧贴在 `anchor_token` 前面那个 CompositionLocalProvider 的实参文本。
+
+        **不能**用正则一把梭：`[\s\S]*?` 会从文件里第一个 provider 一路吞到锚点，
+        中间的输入区 provider 也带着同一行，于是"删掉了也判绿"（自测时抓到过）。
+        """
+        anchor = text.find(anchor_token)
+        if anchor <= 0:
+            return None
+        open_at = text.rfind('CompositionLocalProvider(', 0, anchor)
+        if open_at < 0:
+            return None
         depth = 0
-        close_at = -1
         for k in range(open_at + len('CompositionLocalProvider'), len(text)):
             if text[k] == '(':
                 depth += 1
             elif text[k] == ')':
                 depth -= 1
                 if depth == 0:
-                    close_at = k
-                    break
-        if close_at > 0 and 'LocalCapsuleMenu provides' not in text[open_at:close_at]:
+                    return text[open_at:k]
+        return None
+
+    for token, why in (
+        ('DetailHeader(', '页头'),
+        # `actions()` 现在是在宿主的 provider 里渲染的 —— 那一层少了这一行，⋮ 拿到孤儿实例，
+        # `open()` 只留一行日志、屏幕上什么都不弹。
+        ('CapsuleMorphHost(', '胶囊宿主'),
+    ):
+        args = provider_before(token)
+        if args is not None and 'LocalCapsuleMenu provides' not in args:
             problems.append(
-                'INV-11: GlassDetailScaffold 的页头 actions provider 没提供 LocalCapsuleMenu'
+                f'INV-11: GlassDetailScaffold 的{why} provider 没提供 LocalCapsuleMenu'
                 '（⋮ 会静默点不动）',
             )
 

@@ -832,12 +832,10 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
             }
         },
         actions = {
-            // 胶囊点开 = 液态玻璃菜单（需求批 E 原型）。不用 `DropdownMenu`：那是独立窗口，
-            // 采不到内容层，只能画成纯色板；宿主在骨架里（录图层之外），见 CapsuleMenu.kt。
+            // 胶囊点开 = 液态玻璃菜单。不用 `DropdownMenu`：那是独立窗口，采不到内容层，
+            // 只能画成纯色板；宿主在骨架里（录图层之外），见 CapsuleMenu.kt。
+            // 页面只给"菜单项"：那颗胶囊自己就是宿主画的同一个节点，起点不用页面操心。
             val capsuleMenu = LocalCapsuleMenu.current
-            // 形变起点是页头那颗 40dp 玻璃圆：矩形由 DetailHeader 量好传下来（页面自己量不到，
-            // 而且按压缩放会把 boundsInWindow 撑大）。圆的淡出也在页头里做。
-            val capsuleAnchor = LocalCapsuleAnchor.current
             // 导出用系统文件选择器（SAF）：不需要存储权限，用户自己挑位置
             val exportLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.CreateDocument("application/jsonl"),
@@ -845,8 +843,7 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                 if (uri != null) viewModel.exportChat(uri)
             }
             CapsuleIcon(icon = Icons.Filled.MoreVert, contentDescription = "更多") {
-                capsuleMenu.show(
-                    anchor = capsuleAnchor,
+                capsuleMenu.open(
                     items = buildList {
                         // 只写入口名，不带模型名（用户 2026-11-25 第 5 条：太长且每会话都在变）
                         add(CapsuleMenuItem("会话配置") { viewModel.openSessionConfig() })

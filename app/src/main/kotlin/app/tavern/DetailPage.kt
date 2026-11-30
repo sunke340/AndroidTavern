@@ -1,9 +1,6 @@
 package app.tavern
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -36,11 +33,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -50,7 +45,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -150,7 +144,9 @@ fun GlassDetailScaffold(
     val sheet = sheetController ?: remember { SheetController() }
     // 确认框宿主：同一个理由（AlertDialog 是独立窗口，采不到内容层，做不成玻璃）
     val confirm = confirmController ?: remember { ConfirmController() }
-    // 胶囊菜单宿主（需求批 E）：`DropdownMenu` 也是独立窗口，采不到内容层
+    // 胶囊 ⇄ 菜单的控制器。`DropdownMenu` 是独立窗口、采不到内容层，所以自研：
+    // 页头只留一个**空槽**（量矩形），胶囊本身由 CapsuleMorphHost 画 ——
+    // 于是"按钮"和"长出来的菜单"是同一个 GlassSurface 节点（见 CapsuleMenu.kt 顶部）。
     val capsuleMenu = remember { CapsuleMenuController() }
     SideEffect { capsuleMenu.attached = true }
     val frost = rememberGraphicsLayer()
@@ -252,8 +248,25 @@ fun GlassDetailScaffold(
                     frosted = headerMode == DetailHeaderMode.Frosted,
                     frost = frost,
                     contentOrigin = { origin.value },
-                    actions = actions,
+                    hasActions = actions != null,
+                    onActionSlot = { capsuleMenu.anchor = it },
                     modifier = Modifier.align(Alignment.TopCenter),
+                )
+            }
+
+            // 胶囊 ⇄ 菜单：**同一个节点**，永远在（收着的时候它就是页头那颗按钮）。
+            // 必须在录图层之外（采磨砂），压在页头之上、弹层之下（弹层要能盖住它）。
+            CompositionLocalProvider(
+                LocalSheetController provides sheet,
+                LocalConfirmController provides confirm,
+                LocalCapsuleMenu provides capsuleMenu,
+            ) {
+                CapsuleMorphHost(
+                    controller = capsuleMenu,
+                    actions = actions,
+                    frost = frost,
+                    contentOrigin = { origin.value },
+                    glass = glass,
                 )
             }
 
@@ -273,13 +286,6 @@ fun GlassDetailScaffold(
                 glass = glass,
             )
 
-            // 胶囊菜单（需求批 E 原型）：同样在录图层之外，才采得到磨砂底片
-            GlassCapsuleMenuHost(
-                controller = capsuleMenu,
-                frost = frost,
-                contentOrigin = { origin.value },
-                glass = glass,
-            )
         }
     }
 }
@@ -294,7 +300,10 @@ private fun DetailHeader(
     frosted: Boolean,
     frost: GraphicsLayer,
     contentOrigin: () -> Offset,
-    actions: (@Composable () -> Unit)?,
+    /** 这页有没有页头动作（有就留一个 40dp 空槽给胶囊）。 */
+    hasActions: Boolean,
+    /** 空槽在窗口里的矩形：胶囊形变的起点。 */
+    onActionSlot: (Rect) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val background = MaterialTheme.colorScheme.background
@@ -302,20 +311,6 @@ private fun DetailHeader(
     val statusBar = statusBarTop()
     // 按压来源：缩放/压暗在 GlassSurface 上，点击在里面的 Box 上，两者共用同一个 source
     val backPress = remember { MutableInteractionSource() }
-    val actionPress = remember { MutableInteractionSource() }
-    // 菜单开着时让**整颗动作胶囊**淡出（不是只藏图标）：菜单第一帧就是同一颗圆的形状与尺寸，
-    // 交接期间圆不该还留在原地（2026-12-01 真机回执第 7 条）。
-    val capsuleMenu = LocalCapsuleMenu.current
-    // 收回阶段（`isClosing`）就把胶囊淡回来：面板缩到圆的大小时正好接上，
-    // 不至于"面板没了、圆才慢慢出现"。
-    val actionAlpha = animateFloatAsState(
-        targetValue = if (capsuleMenu.isOpen && !capsuleMenu.isClosing) 0f else 1f,
-        animationSpec = tween(Motion.Fast, easing = Motion.Decelerate),
-        label = "headerActionCapsule",
-    )
-    // 动作胶囊的窗口矩形：菜单形变的起点。量在缩放层**外面**（按压 1.25 倍是 GlassSurface
-    // 自己节点上的 graphicsLayer，包裹层的布局尺寸不受影响），所以任何时刻量都稳定。
-    val actionAnchor = remember { mutableStateOf(Rect.Zero) }
     // 磨砂条收到页头底边就结束；半透明色罩还要往下多一段收尾，内容才不会一刀切地出现
     val useBand = frosted && glass
     val tail = if (useBand) 0.dp else HeaderFadeTail
@@ -398,42 +393,23 @@ private fun DetailHeader(
                 }
             }
 
-            if (actions != null) {
+            if (hasActions) {
+                // **空槽**：只占位、只量矩形，什么都不画。
+                // 那颗胶囊（按钮本身）由骨架里的 CapsuleMorphHost 画在同一个位置 ——
+                // 于是"按钮"和"长出来的菜单"是同一个 GlassSurface 节点，不存在两层面交接。
+                // 用 positionInWindow + 布局尺寸：boundsInWindow() 会把按压缩放算进来。
                 Box(
                     modifier = Modifier
                         .size(DetailActionHeight)
                         .onGloballyPositioned {
-                            // **不要**用 boundsInWindow()：它会把按压放大的包围盒算进来
-                            // （日志里起点在 143~156px 之间抖，就是因为量在了按下那一刻）。
-                            actionAnchor.value = Rect(
-                                it.positionInWindow(),
-                                Size(it.size.width.toFloat(), it.size.height.toFloat()),
+                            onActionSlot(
+                                Rect(
+                                    it.positionInWindow(),
+                                    Size(it.size.width.toFloat(), it.size.height.toFloat()),
+                                ),
                             )
-                        }
-                        .graphicsLayer { alpha = actionAlpha.value },
-                ) {
-                    GlassSurface(
-                        frost = frost,
-                        contentOrigin = contentOrigin,
-                        glass = glass,
-                        // 二级页只有一个动作，做成正圆（之前是胶囊，宽度大于高度看着像圆角矩形）
-                        shape = CircleShape,
-                        modifier = Modifier.matchParentSize(),
-                        interactionSource = actionPress,
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            CompositionLocalProvider(
-                                LocalGlassPress provides actionPress,
-                                // 页面从这里拿"那颗圆"的矩形去开菜单（它自己量不到）
-                                LocalCapsuleAnchor provides actionAnchor.value,
-                            ) { actions() }
-                        }
-                    }
-                }
+                        },
+                )
             }
         }
     }

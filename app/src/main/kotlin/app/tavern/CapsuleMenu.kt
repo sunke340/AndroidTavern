@@ -2,33 +2,35 @@ package app.tavern
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -37,236 +39,277 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.tavern.data.log.AppLog
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * 胶囊点开的**液态玻璃菜单**（需求批 E 的原型）。
+ * 胶囊 ⇄ 菜单的**同一个**液态玻璃节点（2026-12-01 重做）。
  *
- * 为什么不用 `DropdownMenu`：它是**独立窗口**，采不到页面的内容层 —— 画出来只能是纯色板，
- * 做不了真玻璃。所以自研一个宿主：页面只 `menu.show(anchor, items)`，由骨架（`TabsRoot` /
- * `GlassDetailScaffold`）在**录图层之外**画出来（和动作单、确认框同一档），才采得到磨砂底片。
+ * ## 为什么推倒重来
  *
- * 交互：点空白关掉；选一项先关再执行（和系统菜单一致）。
- * 位置：贴着锚点（那个胶囊）的**右下角**往左下长 —— 右上角的菜单本来就从那里长出来。
+ * 上一版是**两个节点**：页头一颗 40dp 玻璃圆（`DetailHeader` 画），菜单宿主再画一块
+ * 独立的面板（`GlassCapsuleMenuHost` 画），两者靠"圆淡出 + 面板从 p=0 长大"拼接。
+ * 于是任何一帧都可能：两层玻璃同时存在（双 rim、双投影）、或者两层都不在（闪一下）；
+ * 图标属于页头那颗圆，面板里没有图标 → 屏幕上会短暂剩一颗空白玻璃圆。
+ * 这类问题**不是参数没调好**，是"存在两个表面"的必然结果。
+ *
+ * ## 现在的规则（不要破坏）
+ *
+ * 用户点的那颗按钮，和长出来的那块面板，**永远是同一个 `GlassSurface` 节点**：
+ *
+ * - 尺寸 / 位置 / 圆角 / 面浓度 / 投影 全部由**一个** `p: 0→1` 驱动；
+ * - 收回 = 同一个节点缩回 40dp，然后才把菜单项清掉 —— 没有"淡出淡入"的交接；
+ * - 圆角必须**改布局尺寸**来变，不能缩放图层：着色器按布局尺寸算 SDF
+ *   （`uNodeSize`/`uShapeSize`/`uRadius`），缩放会把 rim 宽度、折射带、圆角一起拉伸；
+ * - 一切内容（图标 / 三个条目）都在这个节点**里面**，因此不会出现"两块板叠在一起"。
+ *
+ * 几何（用户 2026-12-01 定）：右沿与顶边钉在按钮上，只向左、向下长。
  */
-class CapsuleMenuController {
-    internal var spec: CapsuleMenuSpec? by mutableStateOf(null)
-        private set
 
-    /** 正在收回：`spec` 还留着（面板要缩回胶囊），但逻辑上已经关了。 */
-    internal var closing by mutableStateOf(false)
-        private set
-
-    /**
-     * 菜单开着没有。页头拿它让**锚点胶囊整颗淡出**（只透明、不参与布局）：菜单的第一帧就是
-     * 同一颗圆、同一档材质，交接期间圆不该还留在原地（2026-12-01 回执第 7 条）。
-     */
-    val isOpen: Boolean get() = spec != null
-
-    /** 收回动画进行中：页头据此把胶囊**淡回来**，等面板缩到圆的大小时正好接上。 */
-    val isClosing: Boolean get() = closing
-
-    /**
-     * 有没有宿主。没接上时 `show()` 什么都不画 —— 这是本模块最容易静默失败的地方
-     * （页面在骨架**之前**读 CompositionLocal 就会拿到这种孤儿实例），所以留一行日志。
-     */
-    internal var attached = false
-
-    fun show(anchor: Rect, items: List<CapsuleMenuItem>) {
-        if (!attached) AppLog.w("ui", "胶囊菜单请求没有宿主")
-        // 锚点为空 = 页头还没把"那颗圆"量进来（或该页没接 LocalCapsuleAnchor）。
-        // 宿主拿到零矩形会什么都不画 —— 留一行，否则真机上就是"点了没反应"。
-        if (anchor.width <= 0f) AppLog.w("ui", "胶囊菜单锚点是空的（页头没量到动作圆）")
-        closing = false
-        spec = CapsuleMenuSpec(anchor, items)
-    }
-
-    /**
-     * 开始收回：面板先动画缩回胶囊，缩完由宿主调 [finishDismiss] 真正关掉。
-     * 已经关了/正在收的直接忽略（遮罩和条目点击都会走到这里）。
-     */
-    fun dismiss() {
-        if (spec != null) closing = true
-    }
-
-    /** 收回动画结束：这时才把 spec 清掉，宿主随之退场。 */
-    internal fun finishDismiss() {
-        closing = false
-        spec = null
-    }
-}
+/** 页面骨架提供给内容区的控制器；没有宿主时 `open()` 只是不会画出来。 */
+val LocalCapsuleMenu = staticCompositionLocalOf { CapsuleMenuController() }
 
 /** 菜单里的一项。 */
 class CapsuleMenuItem(val label: String, val onClick: () -> Unit)
 
-internal data class CapsuleMenuSpec(val anchor: Rect, val items: List<CapsuleMenuItem>)
+class CapsuleMenuController {
+    /** 菜单项；`null` = 收着（此时那颗节点就是按钮本身）。 */
+    internal var items: List<CapsuleMenuItem>? by mutableStateOf(null)
+        private set
 
-/** 页面骨架提供给内容区的控制器；没有宿主时 `show()` 只是不会画出来。 */
-val LocalCapsuleMenu = staticCompositionLocalOf { CapsuleMenuController() }
+    /**
+     * 页头那个 **空槽**（动作按钮的布局位置与尺寸）在窗口里的矩形。
+     *
+     * 由 `DetailHeader` 写进来：页头只留位置、不画东西，胶囊由 [CapsuleMorphHost] 画在
+     * 同一个位置 —— 这样"按钮"和"菜单"才能是同一个节点。
+     */
+    internal var anchor: Rect by mutableStateOf(Rect.Zero)
+
+    /** 正在收回：`items` 还留着（面板要缩回按钮），但逻辑上已经关了。 */
+    internal var closing by mutableStateOf(false)
+        private set
+
+    val isOpen: Boolean get() = items != null
+
+    val isClosing: Boolean get() = closing
+
+    /**
+     * 有没有宿主。没接上时 `open()` 什么都不画 —— 这是本模块最容易静默失败的地方
+     * （页面在骨架**之前**读 CompositionLocal 就会拿到这种孤儿实例），所以留一行日志。
+     */
+    internal var attached = false
+
+    fun open(items: List<CapsuleMenuItem>) {
+        if (!attached) {
+            AppLog.w("ui", "胶囊菜单请求没有宿主")
+            return
+        }
+        // 锚点为空 = 页头那个空槽还没量到（或这页没接动作）。宿主拿到零矩形会什么都不画。
+        if (anchor.width <= 0f) {
+            AppLog.w("ui", "胶囊菜单锚点是空的（页头动作空槽还没量到）")
+            return
+        }
+        closing = false
+        this.items = items
+    }
+
+    /** 点空白 / 选了一项：面板缩回按钮，缩完由宿主调 [finishClose] 真正清掉。 */
+    fun close() {
+        if (items != null) closing = true
+    }
+
+    internal fun finishClose() {
+        closing = false
+        items = null
+    }
+}
 
 /**
- * 页头动作胶囊（那颗 40dp 玻璃圆）在窗口里的矩形：菜单形变的**起点**。
+ * 胶囊 ⇄ 菜单的宿主。**只能在骨架的浮层里调用**（录图层之外），否则玻璃会采到自己。
  *
- * 页面自己拿不到它：圆是页头画的 `GlassSurface`，页面里的 `CapsuleIcon` 只是圆里面的图标盒；
- * 而且 `boundsInWindow()` 会把按压缩放（1.25 倍）算进包围盒。所以由 `DetailHeader` 在缩放层
- * **外面**量好（`positionInWindow` + 布局尺寸）再提供进来。默认 `Rect.Zero` = 该页没有菜单宿主。
- */
-val LocalCapsuleAnchor = staticCompositionLocalOf { Rect.Zero }
-
-/**
- * 菜单宿主。**只能在骨架的浮层里调用**（录图层之外），否则玻璃会采到自己。
- *
- * @param frost 该页录的磨砂底片（和动作单同一个）
- * @param contentOrigin 内容层的窗口坐标原点（玻璃按窗口坐标采样）
+ * @param actions 页头动作区的内容（那颗 ⋮ 图标；点击里调 `LocalCapsuleMenu.current.open(items)`）。
+ *   它画在节点**里面**，所以图标符号和菜单是同一块玻璃上的两层内容。
  */
 @Composable
-fun GlassCapsuleMenuHost(
+fun CapsuleMorphHost(
     controller: CapsuleMenuController,
+    actions: (@Composable () -> Unit)?,
     frost: GraphicsLayer?,
     contentOrigin: () -> Offset,
     glass: Boolean,
 ) {
-    val spec = controller.spec ?: return
-    val density = LocalDensity.current
-    val menuWidth = 208.dp
-    val widthPx = with(density) { menuWidth.toPx() }
-    val origin = contentOrigin()
-    // 收回阶段：面板要缩回去，但 `spec` 还留着；条目不再接受点击。
+    val anchor = controller.anchor
+    // 这页没有动作、或页头还没量到空槽：没有胶囊可画（也不占任何触摸区域）。
+    if (actions == null || anchor.width <= 0f) return
+
+    val items = controller.items
     val closing = controller.isClosing
+    val density = LocalDensity.current
+    val origin = contentOrigin()
 
-    // 起点 = 页头那颗玻璃圆本身（窗口坐标 → 宿主坐标）。尺寸是**布局尺寸**：按压放大
-    // 是 GlassSurface 自己节点上的 graphicsLayer，借不到这里来，所以起点稳定。
-    val startLeftPx = spec.anchor.left - origin.x
-    val startTopPx = spec.anchor.top - origin.y
-    val startWidthPx = spec.anchor.width
-    val startHeightPx = spec.anchor.height
+    // 起点 = 页头那个空槽本身（布局尺寸，不含按压缩放 —— 缩放挂在 GlassSurface 自己的节点上）。
+    val startLeft = anchor.left - origin.x
+    val startTop = anchor.top - origin.y
+    val startW = anchor.width
+    val startH = anchor.height
 
-    // 终点 = 菜单面板：**顶边与胶囊圆的上顶点相切**（用户 2026-12-01 定"走 C"）、右对齐到圆的右沿。
-    // 行高固定，高度算出来，第一帧就同时知道起止。
-    val rowHeightPx = with(density) { MenuRowHeight.toPx() }
-    val paddingPx = with(density) { 6.dp.toPx() }
-    val targetWidthPx = widthPx
-    val targetHeightPx = rowHeightPx * spec.items.size + paddingPx * 2
-    val targetLeftPx = spec.anchor.right - origin.x - widthPx
-    // 顶边 = 圆的顶边，全程不动：形变只有"向左展开 + 向下长高"，上边框一直咬在原位。
-    val targetTopPx = spec.anchor.top - origin.y
+    // 终点 = 菜单面板。右沿 / 顶边钉住按钮，只向左、向下长。
+    val targetW = with(density) { MenuWidth.toPx() }
+    val targetH = with(density) { (MenuRowHeight * (items?.size ?: 0) + MenuPanelPadding * 2).toPx() }
+    val targetLeft = anchor.right - origin.x - targetW
+    val targetTop = anchor.top - origin.y
 
-    // 形变 = **改布局尺寸 + 改圆角**（不是非等比缩放）。
-    // 缩放做不出"第一帧是正圆"：面板 208×138，起点要 40×40，x/y 缩放比不同，同一个半径会被
-    // 拉成椭圆，而着色器只吃一个半径（`cornerRadiusOf` 取 x）。改尺寸时半径 = 高/2，第一帧
-    // 就是 40dp 正圆；终点收到 Radius.card，和现有菜单一致。
-    // 代价：玻璃面每帧按新尺寸/形状重建一次（`GlassSurface` 的 remember 拿它们当 key）。
-    // 真机日志里这种重建没有一次 ≥8ms，换几何正确值得。
-    val morph = remember(spec) { Animatable(0f) }
-    val frames = remember(spec) { intArrayOf(0) }
-    LaunchedEffect(spec, closing) {
-        if (closing) {
-            // 收回：面板缩回胶囊；缩完才让 spec 清掉，宿主随之退场。
-            AppLog.i("ui", "胶囊菜单收回 ${Motion.MorphRetract}ms")
-            morph.animateTo(0f, tween(Motion.MorphRetract, easing = Motion.Decelerate))
-            controller.finishDismiss()
+    // 唯一的动画量：0 = 就是那颗按钮，1 = 就是菜单面板。
+    val p = remember { Animatable(0f) }
+    val frames = remember { intArrayOf(0) }
+    LaunchedEffect(items, closing) {
+        val target = if (items != null && !closing) 1f else 0f
+        if (p.value == target) {
+            // 首帧（收着）或收回刚落地：收回落地时才是真正"菜单关了"的那一帧。
+            if (target == 0f && items != null) controller.finishClose()
             return@LaunchedEffect
         }
-        AppLog.i(
-            "ui",
-            "胶囊菜单形变 起点=(${startLeftPx.roundToInt()},${startTopPx.roundToInt()} " +
-                "${startWidthPx.roundToInt()}x${startHeightPx.roundToInt()}) " +
-                "终点=(${targetLeftPx.roundToInt()},${targetTopPx.roundToInt()} " +
-                "${targetWidthPx.roundToInt()}x${targetHeightPx.roundToInt()}) ${Motion.Morph}ms",
+        val opening = target == 1f
+        val ms = if (opening) Motion.Morph else Motion.MorphRetract
+        val spec = tween<Float>(
+            ms,
+            easing = if (opening) Motion.MorphCurve else Motion.Decelerate,
         )
-        // 诊断（2026-12-01）：面板外那圈"更大的板"到底是谁 —— 这一版把投影关掉了。
-        // 日志同时给出两个候选宽度，真机复验时对一眼就能定：
-        // 外侧还剩约 padPx 的边 → 不是投影（是玻璃的模糊外扩）；一点边都没有 → 就是投影。
-        AppLog.i(
-            "ui",
-            "胶囊菜单 面板=${targetWidthPx.roundToInt()}x${targetHeightPx.roundToInt()} " +
-                "玻璃外扩=${with(density) { GlassBlur.roundToPx() }}px " +
-                "投影=关（原先 ${with(density) { ShadowBlur.roundToPx() }}px/" +
-                "${(ShadowAlpha * 100).roundToInt()}%）",
-        )
-        morph.animateTo(1f, tween(Motion.Morph, easing = Motion.MorphCurve))
-        // 记帧数：真机上"没看到形变"要能区分"根本没播"和"掉帧只剩终态"
-        AppLog.i("ui", "胶囊菜单形变 完成 帧=${frames[0]}")
+        if (opening) {
+            AppLog.i(
+                "ui",
+                "胶囊菜单形变 起点=(${startLeft.roundToInt()},${startTop.roundToInt()} " +
+                    "${startW.roundToInt()}x${startH.roundToInt()}) " +
+                    "终点=(${targetLeft.roundToInt()},${targetTop.roundToInt()} " +
+                    "${targetW.roundToInt()}x${targetH.roundToInt()}) ${ms}ms " +
+                    "节点=同一个 投影=跟随",
+            )
+        } else {
+            AppLog.i("ui", "胶囊菜单收回 ${ms}ms")
+        }
+        // 真帧计数：`SideEffect` 数的是重组次数（约两倍），拿它当"帧"会误导排障。
+        frames[0] = 0
+        val started = System.currentTimeMillis()
+        val ticker = launch {
+            while (true) {
+                withFrameNanos { }
+                frames[0] += 1
+            }
+        }
+        p.animateTo(target, spec)
+        ticker.cancel()
+        val elapsed = System.currentTimeMillis() - started
+        if (opening) {
+            AppLog.i("ui", "胶囊菜单形变 完成 帧=${frames[0]} 实耗=${elapsed}ms")
+        } else {
+            AppLog.i("ui", "胶囊菜单收回 完成 帧=${frames[0]} 实耗=${elapsed}ms")
+            controller.finishClose()
+        }
     }
-    SideEffect { frames[0] += 1 }
 
-    val p = morph.value
-    fun lerp(from: Float, to: Float): Float = from + (to - from) * p
+    val pv = p.value
+    val left = startLeft + (targetLeft - startLeft) * pv
+    val top = startTop + (targetTop - startTop) * pv
+    val w = startW + (targetW - startW) * pv
+    val h = startH + (targetH - startH) * pv
+    // 圆角：按钮时是正圆（高的一半），终点是卡片圆角。同一个半径字段，形状连续。
+    val endRadiusPx = with(density) { Radius.card.toPx() }
+    val radiusDp = (startH / 2f + (endRadiusPx - startH / 2f) * pv) / density.density
+    // 图标先走（前 25%），条目后到（35% 之后淡入）：不重叠、也不在薄荷里挤成一团。
+    val iconAlpha = (1f - pv / 0.25f).coerceIn(0f, 1f)
+    val rowsAlpha = ((pv - 0.35f) / 0.65f).coerceIn(0f, 1f)
+    // 面浓度：按钮是 Default（0.22），菜单是 0.60 —— 用 tint 叠出来（等价于 faceWhite 0.22→0.60），
+    // 全程共用同一个 `Default` 实例，绝不每帧新建 spec（那会每帧重建着色器）。
+    val faceAlpha = MenuFaceOverlayAlpha * pv
 
-    val leftPx = lerp(startLeftPx, targetLeftPx)
-    // 顶边不插值（= 圆的上顶点），只有宽度/高度/左沿在变
-    val topPx = targetTopPx
-    val panelWidthPx = lerp(startWidthPx, targetWidthPx)
-    val panelHeightPx = lerp(startHeightPx, targetHeightPx)
-    // 圆角从"胶囊的圆"（高的一半）过渡到菜单的卡片圆角
-    val radiusDp = lerp(startHeightPx / 2f, with(density) { Radius.card.toPx() }) / density.density
-    // 正文晚一点出现：前 35% 只看到面在长，避免字在胶囊大小里挤成一团
-    val contentAlpha = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
-    // 材质交接：面板**始终用胶囊的 Default 档**，面浓度靠底色叠加随形变升上来 ——
-    // 叠 `surface × a` 与提高 faceWhite 是同一件事（着色器里 `mix(面, uTint, uTint.a)`），
-    // a = (菜单 0.60 − 胶囊 0.22) / (1 − 0.22) 时终点就等于原来的菜单面。
-    // 为什么不直接换 spec：LiquidGlass.kt 写明"必须是同一个实例"（liquid 是着色器 remember 的 key），
-    // 每帧新建 data class = 每帧重建着色器；用 tint 做渐变，spec 全程是共享的 Default。
-    val faceAlpha = lerp(0f, MenuFaceOverlayAlpha)
+    val actionPress = remember { MutableInteractionSource() }
 
     Box(Modifier.fillMaxSize()) {
-        // 遮罩：只负责"点空白关掉"，不压暗（一片灰罩会把玻璃的观感全毁掉）
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) { controller.dismiss() },
-        )
-        if (startWidthPx > 0f) {
+        // 遮罩：只负责"点空白收起"，不压暗（灰罩会把玻璃观感全毁掉）。
+        // **只在菜单存在时**才有这块：收起状态下它会把整页的点击全吃掉。
+        if (items != null) {
             Box(
                 modifier = Modifier
-                    .offset { IntOffset(leftPx.roundToInt(), topPx.roundToInt()) }
-                    .size(with(density) { panelWidthPx.toDp() }, with(density) { panelHeightPx.toDp() }),
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { controller.close() },
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
+                .size(with(density) { w.toDp() }, with(density) { h.toDp() }),
+        ) {
+            GlassSurface(
+                frost = frost,
+                contentOrigin = contentOrigin,
+                glass = glass,
+                shape = RoundedCornerShape(radiusDp.dp),
+                // 投影**不关**，也不做开关：它画在 `matchParentSize` 上、圆角从 shape 里读，
+                // 所以面板每帧长多少，影子就跟着变多少（用户 2026-12-01：阴影要跟着一起变形）。
+                shadow = true,
+                // 起点与胶囊同一个档（Default），面浓度由 fillColor 按 p 补到菜单那一档（0.60）。
+                liquid = LiquidGlassSpec.Default,
+                fillColor = MaterialTheme.colorScheme.surface.copy(alpha = faceAlpha),
+                interactionSource = actionPress,
             ) {
-                GlassSurface(
-                    frost = frost,
-                    contentOrigin = contentOrigin,
-                    glass = glass,
-                    shape = RoundedCornerShape(radiusDp.dp),
-                    // **不要投影**（2026-12-01）：14dp/10% 的投影贴着面板，最暗处正好落在面板边缘，
-                    // 眼睛读成"玻璃背后还有一块更大的板"，于是画在面板边上的亮线显得内缩
-                    // （用户两轮都指出"高光圈在内部"）。动作单早就是 shadow = false，观感没问题；
-                    // 菜单和它一样靠"玻璃面 + 亮线"分层。
-                    shadow = false,
-                    // 起点与胶囊同一个档（Default），面浓度由 fillColor 按 p 补到菜单那一档
-                    // （0.60）：第一帧材质完全一致，不会"啪"一下换面。
-                    liquid = LiquidGlassSpec.Default,
-                    fillColor = MaterialTheme.colorScheme.surface.copy(alpha = faceAlpha),
-                ) {
-                    // 形变期间面板比内容小：内容按最终尺寸排好、**裁在面板里**，字从顶部卷出来。
-                    // GlassSurface 的内容槽不裁剪，少这一层行会画到面板外面。
-                    Box(Modifier.fillMaxSize().clipToBounds()) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(0.dp),
+                // 形变期间面板比内容小：内容按最终尺寸排好、裁在面板里。
+                Box(Modifier.fillMaxSize().clipToBounds()) {
+                    // 图标层：贴在右上角（= 按钮原本的位置），随 p 淡出并微微收小。
+                    Box(
+                        modifier = Modifier
+                            .size(with(density) { startW.toDp() }, with(density) { startH.toDp() })
+                            .align(Alignment.TopEnd)
+                            .graphicsLayer {
+                                alpha = iconAlpha
+                                val s = if (iconAlpha <= 0.01f) 1f else 1f - 0.1f * pv
+                                scaleX = s
+                                scaleY = s
+                            },
+                    ) {
+                        // 和页头里同样的摆法：`CapsuleIcon` 自己是 44−8=36dp 的盒子，
+                        // 靠这一层 Row 在 40dp 圆里居中（少这层图标会往左上偏 2dp）。
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
                         ) {
-                            spec.items.forEach { item ->
+                            CompositionLocalProvider(LocalGlassPress provides actionPress) { actions() }
+                        }
+                    }
+
+                    // 条目层：**按最终宽度排版**、贴右上角 —— 面板向左长时从左边露出来，
+                    // 文字全程不重排（跟着面板宽度走的话，35%~60% 那段会看到文字在换行）。
+                    Column(
+                        modifier = Modifier
+                            .width(MenuWidth)
+                            .align(Alignment.TopEnd)
+                            .padding(vertical = MenuPanelPadding)
+                            .graphicsLayer { alpha = rowsAlpha },
+                    ) {
+                        items?.forEach { item ->
+                            key(item.label) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(MenuRowHeight)
-                                        .graphicsLayer { alpha = contentAlpha }
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
-                                            // 收回动画期间不再接受条目点击（遮罩还在，也不会点到页面）
-                                            enabled = !closing,
+                                            // 只有完全展开才收点击：形变途中的误触会点到"半截"的条目
+                                            enabled = pv >= 0.97f,
                                         ) {
-                                            controller.dismiss()
+                                            controller.close()
                                             item.onClick()
                                         }
                                         .padding(horizontal = 14.dp),
                                     contentAlignment = Alignment.CenterStart,
                                 ) {
                                     Text(
-                                        item.label,
+                                        text = item.label,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
@@ -280,8 +323,14 @@ fun GlassCapsuleMenuHost(
     }
 }
 
-/** 菜单条目行高：目标高度按它**算出来**，形变第一帧才不会先闪一下终态。 */
+/** 菜单宽度（和之前的 DropdownMenu 版一致）。 */
+private val MenuWidth = 208.dp
+
+/** 条目行高：目标高度按它**算出来**，形变第一帧才不会先闪一下终态。 */
 private val MenuRowHeight = 42.dp
+
+/** 面板上下留白（每边）。 */
+private val MenuPanelPadding = 6.dp
 
 /**
  * 把"菜单面浓度（`LiquidGlassSpec.Menu`）比胶囊默认档多出来的那部分"换算成底色叠加 alpha：

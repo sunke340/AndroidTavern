@@ -144,12 +144,9 @@ fun CharacterDetailScreen(state: UiState, viewModel: ChatViewModel) {
                     Toast.makeText(context, "需要存储权限才能存进相册", Toast.LENGTH_SHORT).show()
                 }
             }
-            // 同聊天页：形变起点 = 页头那颗 40dp 玻璃圆（DetailHeader 量好传下来），
-            // 圆的淡出也在页头里做，页面不再自己量/改 alpha。
-            val capsuleAnchor = LocalCapsuleAnchor.current
+            // 同聊天页：胶囊本身由宿主画（同一个节点的按钮↔菜单），页面只给菜单项。
             CapsuleIcon(icon = Icons.Filled.MoreVert, contentDescription = "更多") {
-                capsuleMenu.show(
-                    anchor = capsuleAnchor,
+                capsuleMenu.open(
                     items = listOf(
                         CapsuleMenuItem("编辑卡片") { viewModel.openCardEditor() },
                         CapsuleMenuItem("保存卡图") {
