@@ -150,6 +150,9 @@ fun CapsuleMorphHost(
     val density = LocalDensity.current
     val origin = contentOrigin()
 
+    // 玻璃模糊外扩的像素值（诊断日志要用，也决定"上层"比面板大多少）
+    val padPx = with(density) { GlassBlur.roundToPx() }
+
     // 起点 = 页头那个空槽本身（布局尺寸，不含按压缩放 —— 缩放挂在 GlassSurface 自己的节点上）。
     val startLeft = anchor.left - origin.x
     val startTop = anchor.top - origin.y
@@ -248,7 +251,6 @@ fun CapsuleMorphHost(
     val faceAlpha = MenuFaceOverlayAlpha * pv
 
     val actionPress = remember { MutableInteractionSource() }
-    val padPx = with(density) { GlassBlur.roundToPx() }
 
     Box(Modifier.fillMaxSize()) {
         // 遮罩：只负责"点空白收起"，不压暗（灰罩会把玻璃观感全毁掉）。
