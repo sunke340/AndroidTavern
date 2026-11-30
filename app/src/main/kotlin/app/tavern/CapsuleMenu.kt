@@ -168,7 +168,7 @@ fun GlassCapsuleMenuHost(
     // a = (菜单 0.60 − 胶囊 0.22) / (1 − 0.22) 时终点就等于原来的菜单面。
     // 为什么不直接换 spec：LiquidGlass.kt 写明"必须是同一个实例"（liquid 是着色器 remember 的 key），
     // 每帧新建 data class = 每帧重建着色器；用 tint 做渐变，spec 全程是共享的 Default。
-    val faceAlpha = lerp(0f, MenuFaceOverlayAlpha, p)
+    val faceAlpha = lerp(0f, MenuFaceOverlayAlpha)
 
     Box(Modifier.fillMaxSize()) {
         // 遮罩：只负责"点空白关掉"，不压暗（一片灰罩会把玻璃的观感全毁掉）
