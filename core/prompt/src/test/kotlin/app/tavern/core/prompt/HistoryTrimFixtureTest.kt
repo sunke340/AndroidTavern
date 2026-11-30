@@ -31,6 +31,7 @@ class HistoryTrimFixtureTest {
         }
         val budget = fixture.tokenBudget ?: error("夹具缺少 maxPromptTokens")
 
+        val reports = mutableListOf<HistoryTrimReport>()
         val actual = PromptBuilder().build(
             character = syntheticCard,
             userName = fixture.userName,
@@ -43,7 +44,16 @@ class HistoryTrimFixtureTest {
                 Tokens.count("gpt-4-turbo", message.role.name.lowercase()) +
                     Tokens.count("gpt-4-turbo", message.content) + 3
             },
+            onHistoryTrim = { reports += it },
         )
+
+        // 报告（2026-12-01）：真机上要靠这几个数判断"预算太大所以没裁"还是"裁剪没跑"。
+        // 夹具是"确实裁过"的那种：保留的严格少于全量，且保留的 token 不超过剩余预算。
+        val trim = reports.single()
+        assertTrue(trim.total == history.size, "报告总数应等于送进去的历史条数：$trim")
+        assertTrue(trim.kept in 1 until trim.total, "夹具应当裁掉一部分：$trim")
+        val historyBudget = trim.historyBudget ?: error("夹具给了预算，报告里不该是 null")
+        assertTrue(trim.keptTokens <= historyBudget, "保留的历史超预算：$trim")
 
         if (actual != fixture.messages) {
             val report = buildString {

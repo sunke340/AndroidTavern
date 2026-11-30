@@ -45,6 +45,23 @@ public data class GroupContext(
     public val speaker: String,
 )
 
+/**
+ * 这一轮历史裁剪的结果。**只用于日志与「查看本次请求」**，不影响请求内容。
+ *
+ * 2026-12-01 加：真机上"消息记录还是全量"分不清是预算大到不必裁、还是裁剪没跑。
+ * 把四个数亮出来（条数 + token + 预算），一行就能判断。
+ */
+public data class HistoryTrimReport(
+    /** 实际发出去的历史条数（含本轮用户消息）。 */
+    public val kept: Int,
+    /** 库里的历史条数。 */
+    public val total: Int,
+    /** 保留的那一段按 [PromptBuilder.build] 的 `countTokens` 算出的 token 数。 */
+    public val keptTokens: Int,
+    /** 历史这一段可用的 token（总预算 − 前面已占用的 system / 示例）。null = 没给预算。 */
+    public val historyBudget: Int?,
+)
+
 public class PromptBuilder {
     /**
      * @param order 发送顺序（来自预设的 `prompt_order`；默认是原版默认预设那张表）
@@ -81,6 +98,11 @@ public class PromptBuilder {
          * [tokenBudget] 不为 null 时必须给。
          */
         countTokens: (ChatMessage) -> Int = { it.content.length },
+        /**
+         * 历史裁剪跑完后回调一次（[HistoryTrimReport]）。null = 不关心。
+         * 只报数，不参与裁剪 —— 请求内容与不给这个回调时**逐字一致**。
+         */
+        onHistoryTrim: ((HistoryTrimReport) -> Unit)? = null,
         /**
          * 这些 identifier 的正文**不许**被卡里的 `system_prompt` / `post_history_instructions` 顶掉。
          * 来自预设里每条提示词的 `forbid_overrides`（夹具 `P0-5-forbid-overrides`）。
@@ -197,10 +219,13 @@ public class PromptBuilder {
                         )
                     }
                     // 预算裁剪（R8）：原版从最新往旧放，第一条放不下就 break，所以留下的是**后缀**。
-                    val kept = if (tokenBudget == null) {
+                    val historyBudget = tokenBudget?.let { budget ->
+                        budget - messages.sumOf { countTokens(it) }
+                    }
+                    val kept = if (historyBudget == null) {
                         prepared
                     } else {
-                        var remaining = tokenBudget - messages.sumOf { countTokens(it) }
+                        var remaining = historyBudget
                         val suffix = ArrayDeque<ChatMessage>()
                         for (message in prepared.asReversed()) {
                             val cost = countTokens(message)
@@ -210,6 +235,14 @@ public class PromptBuilder {
                         }
                         suffix.toList()
                     }
+                    onHistoryTrim?.invoke(
+                        HistoryTrimReport(
+                            kept = kept.size,
+                            total = prepared.size,
+                            keptTokens = kept.sumOf { countTokens(it) },
+                            historyBudget = historyBudget,
+                        ),
+                    )
                     messages += kept
                     // 作者注：插进**这一段历史**里（原版是往倒序的历史数组里 splice(depth)）。
                     // 位置 = 末尾往回 [AuthorNote.depth] 条；最少落在标记之后（夹具里它从不出现在
