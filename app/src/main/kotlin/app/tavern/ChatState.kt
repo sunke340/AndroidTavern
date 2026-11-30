@@ -268,6 +268,12 @@ data class EditState(
     val profileDraft: ProfileDraft? = null,
     /** 编辑角色卡（从详情页 ⋮ 进）。 */
     val cardEditOpen: Boolean = false,
+    /**
+     * 这张卡是**刚从零建出来的**（R7 新建卡，2026-12-01 真机回执第 6 条）：
+     * 它没有"原卡"，点 ✓ 直接写回这张，不该问「覆盖 / 另存」。
+     * 第一次保存成功后清掉 —— 之后它和普通卡一样有三选。
+     */
+    val cardJustCreated: Boolean = false,
     /** 非 null 时打开"编辑预设"二级页（顺序开关与拖动都在那一页里）。 */
     val presetEditName: String? = null,
     /** 非 null 时显示「提示词全文」（从预设编辑页点进来）：值是 prompt identifier。 */

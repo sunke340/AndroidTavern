@@ -68,8 +68,11 @@ fun CardEditScreen(state: UiState, viewModel: ChatViewModel) {
 
     // 保存要走一个选择：覆盖原卡 / 新建一张 / 取消（用户 2026-11-25 第 9 条）。
     // 用**和删除确认同一个玻璃框**（第 7 条：不要抽屉），控制器由本页创建再传进骨架。
+    // 例外：这张卡是刚从零建出来的 —— 没有"原卡"可覆盖，问三选没有意义，直接写回
+    //（用户 2026-12-01 真机回执第 6 条：新建卡点保存弹了「另存」弹窗）。
     val confirm = remember { ConfirmController() }
     var showSaveChoice by remember { mutableStateOf(false) }
+    val justCreated = state.edit.cardJustCreated
 
     fun save(asNew: Boolean) {
         viewModel.saveCardFields(
@@ -98,10 +101,10 @@ fun CardEditScreen(state: UiState, viewModel: ChatViewModel) {
                 icon = Icons.Filled.Check,
                 contentDescription = "保存",
                 onClick = {
-                    // 弹窗是独立浮层，输入框的焦点不会自己让出来 —— 先收键盘再问「覆盖 / 新建」
+                    // 弹窗是独立浮层，输入框的焦点不会自己让出来 —— 先收键盘再决定下一步
                     focusManager.clearFocus()
                     keyboard?.hide()
-                    showSaveChoice = true
+                    if (justCreated) save(asNew = false) else showSaveChoice = true
                 },
             )
         },

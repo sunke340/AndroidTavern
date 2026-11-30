@@ -40,6 +40,7 @@ import app.tavern.core.lorebook.WorldInfoMessage
 import app.tavern.core.lorebook.withDisabled
 import app.tavern.core.preset.PresetDefaults
 import app.tavern.core.preset.PromptOrderCompat
+import app.tavern.core.prompt.HistoryTrimReport
 import app.tavern.core.prompt.PromptBuilder
 import app.tavern.core.prompt.substituteMacros
 import app.tavern.core.regex.RegexEngine
@@ -362,7 +363,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 nav = it.nav.copy(detailCardId = null, cardConfigPage = null, configPicker = null),
                 detail = null,
-                edit = it.edit.copy(cardEditOpen = false),
+                edit = it.edit.copy(cardEditOpen = false, cardJustCreated = false),
             )
         }
     }
@@ -642,7 +643,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             _state.update { it.copy(cards = withContext(Dispatchers.IO) { cardRepository.list() }) }
             openDetail(created)
-            openCardEditor()
+            openCardEditorForNewCard()
             AppLog.i("card", "新建卡完成 id=${created.take(12)}")
             notify("已新建角色卡：填好字段后点 ✓ 保存")
         }
@@ -1100,8 +1101,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         gen = current.gen.copy(
                             // 第一条换掉正文，key / dbId 不动（K1：行身份不因正文变化而变）。
                             // 按 dbId 认那一行：它在窗口里可能是第 7 行（前面还翻过更早的页）。
+                            // 正文用**替换过宏的**那份（`stored`），不是卡里的原文 —— 2026-12-01
+                            // 真机回执第 4 条：以前这里写 `target`，切一条开场白气泡里就冒出 `<user>`。
                             rows = current.gen.rows.map { row ->
-                                if (row.dbId == firstId) row.copy(content = target) else row
+                                if (row.dbId == firstId) row.copy(content = stored) else row
                             },
                         ),
                     )
@@ -1447,21 +1450,69 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 全局默认人设；null = 没有默认（`{{user}}` 退回 "User"）。 */
     fun setDefaultPersona(id: String?) {
+        val oldName = _state.value.effectiveUserName
+        val sessionId = _state.value.sessionId
         _state.update { it.copy(personaDefaultId = id) }
         viewModelScope.launch {
             withContext(Dispatchers.IO) { settingsRepository.savePersonaDefaultId(id) }
             AppLog.i("config", "默认人设=${id?.take(6) ?: "无"}")
+            if (sessionId != null) refreshGreetingForPersona(sessionId, oldName)
         }
     }
 
     /** 会话级人设：null = 跟随（卡 → 全局）。 */
     fun useSessionPersona(id: String?) {
         val sessionId = _state.value.sessionId ?: return
+        // 换之前的名字要在动状态之前记下来：开场白里现在写的就是它（见 refreshGreetingForPersona）
+        val oldName = _state.value.effectiveUserName
         viewModelScope.launch {
             persistSessionConfig(sessionId) { it.copy(personaId = id) }
             _state.update { it.copy(config = it.config.copy(sessionOverride = it.config.sessionOverride.copy(personaId = id))) }
             AppLog.i("config", "会话人设=${id?.take(6) ?: "跟随"}")
+            refreshGreetingForPersona(sessionId, oldName)
         }
+    }
+
+    /**
+     * 切人设后让**开场白气泡**跟着变（2026-12-01 真机回执第 4 条）。
+     *
+     * 开场白落库时已经把宏替换成人设名（R4：`startNewSession` / `selectGreeting`），所以换人设
+     * 不会自己变。这里用**旧人设名**反认它对应哪一条开场白，再用新名字重写第一条消息。
+     * 只对"还没人说过话"的会话做：聊过之后第一条就是历史，不该再改它。
+     * 对不上（用户改过正文 / 导入的旧会话）就什么都不做。
+     */
+    private suspend fun refreshGreetingForPersona(sessionId: String, oldUserName: String) {
+        val snapshot = _state.value
+        if (snapshot.sessionId != sessionId) return
+        if (snapshot.gen.sessionHasUserMessage) return
+        if (snapshot.greetings.isEmpty()) return
+        val firstId = withContext(Dispatchers.IO) { chatRepository.firstMessageId(sessionId) } ?: return
+        // 没说过话的会话一页装得下；翻过页时窗口里没有也按 dbId 查一次库
+        val current = snapshot.gen.rows.firstOrNull { it.dbId == firstId }?.content
+            ?: withContext(Dispatchers.IO) {
+                chatRepository.messages(sessionId).firstOrNull { it.id == firstId }?.content
+            }
+            ?: return
+        val cardName = card?.name ?: snapshot.cardName
+        val raw = snapshot.greetings.firstOrNull { greeting ->
+            val trimmed = greeting.trim()
+            trimmed == current.trim() ||
+                substituteMacros(trimmed, cardName, oldUserName).trim() == current.trim()
+        } ?: return
+        val next = substituteMacros(raw.trim(), cardName, snapshot.effectiveUserName)
+        if (next == current) return
+        withContext(Dispatchers.IO) { chatRepository.updateMessage(firstId, next) }
+        _state.update { st ->
+            if (st.sessionId != sessionId) st
+            else st.copy(
+                gen = st.gen.copy(
+                    rows = st.gen.rows.map { row ->
+                        if (row.dbId == firstId) row.copy(content = next) else row
+                    },
+                ),
+            )
+        }
+        AppLog.i("config", "人设变了：开场白重算「$oldUserName」→「${snapshot.effectiveUserName}」")
     }
 
     /**
@@ -1502,10 +1553,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** 卡级人设：null = 跟随全局默认。 */
     fun useCardPersona(id: String?) {
         val cardId = _state.value.nav.detailCardId ?: return
+        val oldName = _state.value.effectiveUserName
         viewModelScope.launch {
             persistCardConfig(cardId) { it.copy(personaId = id) }
             _state.update { it.copy(config = it.config.copy(cardOverride = it.config.cardOverride.copy(personaId = id))) }
             AppLog.i("config", "卡级人设 card=${cardId.take(8)} persona=${id?.take(6) ?: "跟随"}")
+            // 会话跟着卡走时才真的变了；helper 自己会比对正文，没变就什么都不做
+            refreshGreetingForPersona(_state.value.sessionId ?: return@launch, oldName)
         }
     }
 
@@ -1612,11 +1666,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openCardEditor() {
         if (_state.value.nav.detailCardId == null) return
-        _state.update { it.copy(edit = it.edit.copy(cardEditOpen = true)) }
+        _state.update { it.copy(edit = it.edit.copy(cardEditOpen = true, cardJustCreated = false)) }
         AppLog.i("card", "打开卡编辑")
     }
 
-    fun closeCardEditor() = _state.update { it.copy(edit = it.edit.copy(cardEditOpen = false)) }
+    /**
+     * 打开刚新建的卡（`cardJustCreated = true`）：点 ✓ 直接写回，不弹「覆盖 / 另存」。
+     * 那张卡本来就只有一个去处 —— 问它"要不要另存"没有意义（用户 2026-12-01 回执第 6 条）。
+     */
+    private fun openCardEditorForNewCard() {
+        if (_state.value.nav.detailCardId == null) return
+        _state.update { it.copy(edit = it.edit.copy(cardEditOpen = true, cardJustCreated = true)) }
+        AppLog.i("card", "打开卡编辑（新建卡）")
+    }
+
+    fun closeCardEditor() =
+        _state.update { it.copy(edit = it.edit.copy(cardEditOpen = false, cardJustCreated = false)) }
 
     /**
      * 把编辑后的字段写回卡文件（原子替换；2026-11-26 起不再留 `.bak.png` 备份）。
@@ -1683,7 +1748,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 detailRaw = updated
                 detailRawId = newId
                 // 先关编辑页，再按"打开一张新卡"走（卡级覆盖、详情、标签页都按新卡重来）
-                _state.update { it.copy(edit = it.edit.copy(cardEditOpen = false)) }
+                _state.update { it.copy(edit = it.edit.copy(cardEditOpen = false, cardJustCreated = false)) }
                 val cards = withContext(Dispatchers.IO) { cardRepository.list() }
                 _state.update { it.copy(cards = cards) }
                 refreshSessions()
@@ -1704,7 +1769,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             detailRawId = cardId
             // 改的就是当前会话那张卡：会话侧的原始 JSON 也要跟着换，否则下一句还用旧设定
             if (_state.value.cardId == cardId) card = updated
-            _state.update { it.copy(edit = it.edit.copy(cardEditOpen = false)) }
+            _state.update { it.copy(edit = it.edit.copy(cardEditOpen = false, cardJustCreated = false)) }
             val cards = withContext(Dispatchers.IO) { cardRepository.list() }
             // 会话列表显示的是会话行里冗余的 card_name：卡改名后一并刷新，否则列表还挂着旧名
             withContext(Dispatchers.IO) {
@@ -2946,6 +3011,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val messages: List<ChatMessage>
             // 声明提到 try 外面：下面那条"发送"日志要按它数 repeat（用户轮次），日志在 try 之后
             var history: List<ChatMessage> = emptyList()
+            // 历史裁剪报数（2026-12-01）：真机上要靠它在「查看本次请求」里判断
+            // "预算大到不必裁"还是"裁剪没跑"
+            var trim: HistoryTrimReport? = null
             try {
                 // 历史**从库里读**，不再从界面上那份 `rows` 拼：两者在"已提交"这件事上等价，
                 // 但 `rows` 以后会变成"只加载最近 N 条"的窗口（B6），提示词不能跟着窗口走。
@@ -2980,6 +3048,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             Tokens.count(snapshot.config.model, message.role.name.lowercase()) +
                                 Tokens.count(snapshot.config.model, message.content) + 3
                         },
+                        onHistoryTrim = { trim = it },
                     )
                     // 继续：原版在 messages 末尾追加一条固定的 system 提示（不是我们发明的措辞）
                     scan to if (continuation) built + continueHint else built
@@ -3016,6 +3085,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             .append(snapshot.effectiveFrequencyPenalty ?: "不指定")
                         append("  presence_penalty=")
                             .append(snapshot.effectivePresencePenalty ?: "不指定")
+                        // 上下文预算与这一轮实际发出去的历史条数：R8 的真机判据就靠这一行
+                        // （界面仍显示全量，被裁的只是请求）
+                        append("  上下文=").append(snapshot.effectiveContextTokens)
+                        append("  预算=").append(snapshot.effectivePromptBudgetTokens)
+                        trim?.let { report ->
+                            append("  历史=").append(report.kept).append("/").append(report.total).append("条")
+                        }
                         // 人设：名字不会单独出现在请求里（它只用于展开 {{user}}），
                         // 但"有没有选中 / 描述多长"必须能在这里看出来（2026-11-27 用户验人设时问过）
                         append("  人设=")
@@ -3032,6 +3108,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             AppLog.i(
                 "chat",
                 "发送 model=${snapshot.config.model} messages=${messages.size} " +
+                    "budget=${snapshot.effectivePromptBudgetTokens} " +
+                    "history=${trim?.let { "${it.kept}/${it.total}" } ?: "-"} " +
                     "repeat=${history.count { it.role == ChatRole.User }} " +
                     "wi=${worldInfo.activated.size}(before=${worldInfo.beforeChar.length}字 after=${worldInfo.afterChar.length}字) " +
                     // 人设有没有生效、描述是不是空 —— 2026-11-27 真机"本次请求里没有人设项"，

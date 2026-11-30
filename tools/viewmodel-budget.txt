@@ -7,8 +7,8 @@
 # B5-0（2026-11-28）之后有两个目标文件：状态类型搬去 ChatState.kt 了，
 # 只盯 ChatViewModel 的话，"搬到 State 文件里继续长"就能绕过门禁。
 
-app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3369 public_fun=124 state_update=154
-app/src/main/kotlin/app/tavern/ChatState.kt nonblank=536 public_fun=0 state_update=0
+app/src/main/kotlin/app/tavern/ChatViewModel.kt nonblank=3445 public_fun=124 state_update=156
+app/src/main/kotlin/app/tavern/ChatState.kt nonblank=542 public_fun=0 state_update=0
 
 # B5-4（2026-11-29）：GenState 分组（行 / 流式 / 揭示 / 提示 7 个字段），**B5 全组收尾**。
 #   从这一批起**基线重定**：3138 / 453。之后任何一批都应当往下压，不再有分组脚手架可加 ——
@@ -77,3 +77,14 @@ app/src/main/kotlin/app/tavern/ChatState.kt nonblank=536 public_fun=0 state_upda
 
 # R7 预设提示词编辑（2026-11-30）：VM +11 是 `presetPromptEditor` 接线（流程在独立文件）；
 #   State +12 是草稿类型与字段。写回在 core/preset/PresetPatch（打补丁保留未知键）。
+
+# 2026-12-01 真机回执修复（4 项）：VM 3369 → 3445（非空行）、update 154 → 156、State 536 → 542。
+#   逐项来源（都是**真实行为**，不是脚手架）：
+#   - 开场白宏替换（回执 #4）：`selectGreeting` 的界面正文改用 `stored`（1 行）；
+#     `refreshGreetingForPersona` 新增 30 行 —— 换人设后用"旧名字"反认是哪条开场白、
+#     再用新名字重写第一条（只对没说过话的会话）。规则本身没法搬进 core：它要读 DB 与状态。
+#   - 新建卡保存（回执 #6）：State +6（`cardJustCreated` 字段 + KDoc），VM +8（新入口 +
+#     三处收尾清标记），界面只多一个分支。
+#   - 历史裁剪报数（回执 #5）：VM +12（上报回调、requestPreview 两行、日志一行）。
+#     `HistoryTrimReport` 在 core/prompt，VM 只把数摆到界面上。
+#   - 棘轮的意义没变：这批之后再涨，仍然要先把逻辑往 core / 独立文件搬。

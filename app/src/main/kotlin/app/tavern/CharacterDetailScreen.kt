@@ -64,6 +64,7 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.tavern.core.regex.RegexEngine
@@ -148,7 +149,13 @@ fun CharacterDetailScreen(state: UiState, viewModel: ChatViewModel) {
                     Toast.makeText(context, "需要存储权限才能存进相册", Toast.LENGTH_SHORT).show()
                 }
             }
-            Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
+            val menuOpen = capsuleMenu.isOpen
+            Box(
+                Modifier
+                    .onGloballyPositioned { anchor = it.boundsInWindow() }
+                    // 同聊天页：菜单开着时锚点隐身（保留布局，只改透明度），形变才从胶囊长出来
+                    .graphicsLayer { alpha = if (menuOpen) 0f else 1f },
+            ) {
                 CapsuleIcon(icon = Icons.Filled.MoreVert, contentDescription = "更多") {
                     capsuleMenu.show(
                         anchor = anchor,

@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import app.tavern.core.prompt.substituteMacros
 
 /**
  * 开场白翻页的两枚箭头。
@@ -86,9 +87,23 @@ internal fun GreetingSwitchBar(
     }
 }
 
-/** 取"第一条消息对应第几条开场白"：对不上（用户改过 / 导入的旧会话）返回 -1。 */
-internal fun greetingIndexOf(greetings: List<String>, firstMessage: String?): Int {
+/**
+ * 取"第一条消息对应第几条开场白"：对不上（用户改过 / 导入的旧会话）返回 -1。
+ *
+ * 要比**替换过宏的**正文才算得上：开场白落库时 `<user>` 已经变成人设名（R4），
+ * 只比原文会在"切过人设"的会话里失配 —— 气泡被当成普通回复（底下挂出动作行）、
+ * 翻页箭头也停在第 1 条（2026-12-01 真机回执第 4 条）。
+ */
+internal fun greetingIndexOf(
+    greetings: List<String>,
+    firstMessage: String?,
+    charName: String = "",
+    userName: String = "",
+): Int {
     val text = firstMessage?.trim().orEmpty()
     if (text.isEmpty() || greetings.isEmpty()) return -1
-    return greetings.indexOfFirst { it.trim() == text }
+    return greetings.indexOfFirst { greeting ->
+        val raw = greeting.trim()
+        raw == text || substituteMacros(raw, charName, userName).trim() == text
+    }
 }

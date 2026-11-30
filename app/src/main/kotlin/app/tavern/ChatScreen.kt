@@ -844,7 +844,13 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
             ) { uri ->
                 if (uri != null) viewModel.exportChat(uri)
             }
-            Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
+            val menuOpen = capsuleMenu.isOpen
+            Box(
+                Modifier
+                    .onGloballyPositioned { anchor = it.boundsInWindow() }
+                    // 菜单开着时锚点隐身（保留布局，只改透明度）：形变第一帧才像"胶囊变成了菜单"
+                    .graphicsLayer { alpha = if (menuOpen) 0f else 1f },
+            ) {
                 CapsuleIcon(icon = Icons.Filled.MoreVert, contentDescription = "更多") {
                     capsuleMenu.show(
                         anchor = anchor,
@@ -1036,7 +1042,12 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                 // 开场白正文只在"会话第一条已经在窗口里"时才取得到；没翻到那儿就取不到 → 不挂箭头
                 val firstLoadedRow = state.gen.rows.firstOrNull()
                     ?.takeIf { state.gen.firstMessageId != null && it.dbId == state.gen.firstMessageId }
-                val shownGreeting = greetingIndexOf(state.greetings, firstLoadedRow?.content)
+                val shownGreeting = greetingIndexOf(
+                    state.greetings,
+                    firstLoadedRow?.content,
+                    state.cardName,
+                    state.effectiveUserName,
+                )
                 // key = 行的**身份**（`uiKey`），不是下标：
                 // 下标键在中间删一条之后会把后面每条都换 key → 整列重播淡入（v161 的病根）。
                 itemsIndexed(

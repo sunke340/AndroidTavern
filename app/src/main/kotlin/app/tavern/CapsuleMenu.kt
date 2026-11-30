@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -50,6 +51,12 @@ import kotlin.math.roundToInt
 class CapsuleMenuController {
     internal var spec: CapsuleMenuSpec? by mutableStateOf(null)
         private set
+
+    /**
+     * 菜单开着没有。页面拿它让**锚点胶囊隐身**（只透明、不参与布局）：形变的第一帧
+     * 看起来才是"胶囊自己变成了菜单"，而不是"按钮下方另起一块"（2026-12-01 回执第 7 条）。
+     */
+    val isOpen: Boolean get() = spec != null
 
     /**
      * 有没有宿主。没接上时 `show()` 什么都不画 —— 这是本模块最容易静默失败的地方
@@ -90,33 +97,51 @@ fun GlassCapsuleMenuHost(
 ) {
     val spec = controller.spec ?: return
     val density = LocalDensity.current
-    val width = 208.dp
-    val widthPx = with(density) { width.toPx() }
+    val menuWidth = 208.dp
+    val widthPx = with(density) { menuWidth.toPx() }
     val gapPx = with(density) { 6.dp.toPx() }
     val origin = contentOrigin()
 
-    // 目标尺寸**算出来**，不等测量：条目行高固定（11dp 上下内边距 + 一行正文），
+    // 目标矩形**算出来**，不等测量：条目行高固定（11dp 上下内边距 + 一行正文），
     // 菜单高 = 条目数 × 行高 + 上下 6dp。这样第一帧就能从按钮矩形开始形变，不会先闪一下终态。
     val rowHeightPx = with(density) { MenuRowHeight.toPx() }
     val paddingPx = with(density) { 6.dp.toPx() }
     val targetHeightPx = rowHeightPx * spec.items.size + paddingPx * 2
-    val targetLeftPx = spec.anchor.right - widthPx
+    // 全部换算到**宿主坐标系**（宿主与内容层同一原点，所以要扣掉 origin）。
+    // 以前 targetLeft 漏了 `- origin.x`，翻页/转场时内容层有个 1/4 屏的位移，菜单会横跳。
+    val targetLeftPx = spec.anchor.right - origin.x - widthPx
     val targetTopPx = spec.anchor.bottom - origin.y + gapPx
+    val anchorLeftPx = spec.anchor.left - origin.x
+    val anchorTopPx = spec.anchor.top - origin.y
 
-    // 真几何变形（用户 2026-11-30 定）：从按钮矩形长到菜单矩形。0 → 1。
+    // 真几何变形（用户 2026-11-30 定；2026-12-01 改成**变换**而不是逐帧改布局尺寸）：
+    // 布局只做一次（终态），形变交给"左上角位置插值 + 绕左上角缩放" —— 每帧改布局会让玻璃面
+    // 重新录底片，掉几帧就变成"直接出现在按钮下方"（用户 2026-12-01 真机回执第 7 条）。
     val morph = remember(spec) { Animatable(0f) }
-    LaunchedEffect(spec) { morph.animateTo(1f, tween(Motion.Slow, easing = Motion.Decelerate)) }
+    LaunchedEffect(spec) {
+        AppLog.i(
+            "ui",
+            "胶囊菜单形变 起点=(${anchorLeftPx.roundToInt()},${anchorTopPx.roundToInt()} " +
+                "${spec.anchor.width.roundToInt()}x${spec.anchor.height.roundToInt()}) " +
+                "终点=(${targetLeftPx.roundToInt()},${targetTopPx.roundToInt()} " +
+                "${widthPx.roundToInt()}x${targetHeightPx.roundToInt()}) ${Motion.Slow}ms",
+        )
+        morph.animateTo(1f, tween(Motion.Slow, easing = Motion.Decelerate))
+    }
 
     val p = morph.value
     fun lerp(from: Float, to: Float): Float = from + (to - from) * p
 
-    val leftPx = lerp(spec.anchor.left - origin.x, targetLeftPx)
-    val topPx = lerp(spec.anchor.top - origin.y, targetTopPx)
-    val wPx = lerp(spec.anchor.width, widthPx)
-    val hPx = lerp(spec.anchor.height, targetHeightPx)
-    // 圆角从"按钮的圆"（高的一半）过渡到菜单的卡片圆角
+    // 缩放比：起点那一帧正好是胶囊的大小，终点是 1。
+    // **绕左上角缩放**（transformOrigin = 0,0）+ 位置从胶囊左上角插值到菜单左上角：
+    // 不用 translation —— 这样与 graphicsLayer 的"平移/缩放谁先"无关，p=0 一定盖住胶囊。
+    val morphScaleX = lerp(spec.anchor.width / widthPx, 1f)
+    val morphScaleY = lerp(spec.anchor.height / targetHeightPx, 1f)
+    val morphLeftPx = lerp(anchorLeftPx, targetLeftPx)
+    val morphTopPx = lerp(anchorTopPx, targetTopPx)
+    // 圆角从"胶囊的圆"（高的一半）过渡到菜单的卡片圆角
     val radiusDp = lerp(spec.anchor.height / 2f, with(density) { Radius.card.toPx() }) / density.density
-    // 正文晚一点出现：前 35% 只看到面在长，避免字在按钮大小里挤成一团
+    // 正文晚一点出现：前 35% 只看到面在长，避免字在胶囊大小里挤成一团
     val contentAlpha = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
 
     Box(Modifier.fillMaxSize()) {
@@ -132,8 +157,14 @@ fun GlassCapsuleMenuHost(
         if (spec.anchor.width > 0f) {
             Box(
                 modifier = Modifier
-                    .offsetInWindow(leftPx.roundToInt(), topPx.roundToInt())
-                    .size(with(density) { wPx.toDp() }, with(density) { hPx.toDp() }),
+                    .offset { IntOffset(morphLeftPx.roundToInt(), morphTopPx.roundToInt()) }
+                    .size(with(density) { widthPx.toDp() }, with(density) { targetHeightPx.toDp() })
+                    .graphicsLayer {
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        // 名字别跟作用域属性同名（`scaleX = scaleX` 会自我赋值成 1，形变就没了）
+                        scaleX = morphScaleX
+                        scaleY = morphScaleY
+                    },
             ) {
                 GlassSurface(
                     frost = frost,
@@ -180,7 +211,3 @@ fun GlassCapsuleMenuHost(
 
 /** 菜单条目行高：目标高度按它**算出来**，形变第一帧才不会先闪一下终态。 */
 private val MenuRowHeight = 42.dp
-
-/** `Modifier.offset { }` 的薄封装：这里是窗口坐标（相对骨架内容层），所以要扣掉内容原点。 */
-private fun Modifier.offsetInWindow(x: Int, y: Int): Modifier =
-    this.then(Modifier.offset { IntOffset(x, y) })
