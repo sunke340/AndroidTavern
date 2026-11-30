@@ -113,14 +113,12 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.semantics.contentDescription
@@ -837,36 +835,30 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
             // 胶囊点开 = 液态玻璃菜单（需求批 E 原型）。不用 `DropdownMenu`：那是独立窗口，
             // 采不到内容层，只能画成纯色板；宿主在骨架里（录图层之外），见 CapsuleMenu.kt。
             val capsuleMenu = LocalCapsuleMenu.current
-            var anchor by remember { mutableStateOf(Rect.Zero) }
+            // 形变起点是页头那颗 40dp 玻璃圆：矩形由 DetailHeader 量好传下来（页面自己量不到，
+            // 而且按压缩放会把 boundsInWindow 撑大）。圆的淡出也在页头里做。
+            val capsuleAnchor = LocalCapsuleAnchor.current
             // 导出用系统文件选择器（SAF）：不需要存储权限，用户自己挑位置
             val exportLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.CreateDocument("application/jsonl"),
             ) { uri ->
                 if (uri != null) viewModel.exportChat(uri)
             }
-            val menuOpen = capsuleMenu.isOpen
-            Box(
-                Modifier
-                    .onGloballyPositioned { anchor = it.boundsInWindow() }
-                    // 菜单开着时锚点隐身（保留布局，只改透明度）：形变第一帧才像"胶囊变成了菜单"
-                    .graphicsLayer { alpha = if (menuOpen) 0f else 1f },
-            ) {
-                CapsuleIcon(icon = Icons.Filled.MoreVert, contentDescription = "更多") {
-                    capsuleMenu.show(
-                        anchor = anchor,
-                        items = buildList {
-                            // 只写入口名，不带模型名（用户 2026-11-25 第 5 条：太长且每会话都在变）
-                            add(CapsuleMenuItem("会话配置") { viewModel.openSessionConfig() })
-                            add(CapsuleMenuItem("查看本次请求") { viewModel.toggleRequest() })
-                            add(
-                                CapsuleMenuItem("导出聊天记录") {
-                                    // 文件名给个默认值：卡名 + 后缀，用户可以在选择器里改
-                                    exportLauncher.launch("${state.cardName.ifBlank { "chat" }}.jsonl")
-                                },
-                            )
-                        },
-                    )
-                }
+            CapsuleIcon(icon = Icons.Filled.MoreVert, contentDescription = "更多") {
+                capsuleMenu.show(
+                    anchor = capsuleAnchor,
+                    items = buildList {
+                        // 只写入口名，不带模型名（用户 2026-11-25 第 5 条：太长且每会话都在变）
+                        add(CapsuleMenuItem("会话配置") { viewModel.openSessionConfig() })
+                        add(CapsuleMenuItem("查看本次请求") { viewModel.toggleRequest() })
+                        add(
+                            CapsuleMenuItem("导出聊天记录") {
+                                // 文件名给个默认值：卡名 + 后缀，用户可以在选择器里改
+                                exportLauncher.launch("${state.cardName.ifBlank { "chat" }}.jsonl")
+                            },
+                        )
+                    },
+                )
             }
         },
     ) { padding ->

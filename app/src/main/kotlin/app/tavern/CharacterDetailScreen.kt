@@ -48,9 +48,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.geometry.Rect
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -64,7 +61,6 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.tavern.core.regex.RegexEngine
@@ -112,7 +108,6 @@ fun CharacterDetailScreen(state: UiState, viewModel: ChatViewModel) {
         actions = {
             // 胶囊点开 = 液态玻璃菜单（需求批 E 原型的第二处）。宿主在 DetailPage 的骨架里。
             val capsuleMenu = LocalCapsuleMenu.current
-            var anchor by remember { mutableStateOf(Rect.Zero) }
             // 导入聊天：.jsonl 的 MIME 各家文件管理器报得不一样，多收几个类型
             val importChatLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument(),
@@ -149,39 +144,34 @@ fun CharacterDetailScreen(state: UiState, viewModel: ChatViewModel) {
                     Toast.makeText(context, "需要存储权限才能存进相册", Toast.LENGTH_SHORT).show()
                 }
             }
-            val menuOpen = capsuleMenu.isOpen
-            Box(
-                Modifier
-                    .onGloballyPositioned { anchor = it.boundsInWindow() }
-                    // 同聊天页：菜单开着时锚点隐身（保留布局，只改透明度），形变才从胶囊长出来
-                    .graphicsLayer { alpha = if (menuOpen) 0f else 1f },
-            ) {
-                CapsuleIcon(icon = Icons.Filled.MoreVert, contentDescription = "更多") {
-                    capsuleMenu.show(
-                        anchor = anchor,
-                        items = listOf(
-                            CapsuleMenuItem("编辑卡片") { viewModel.openCardEditor() },
-                            CapsuleMenuItem("保存卡图") {
-                                val needed = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-                                    ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                                    ) != PackageManager.PERMISSION_GRANTED
-                                if (needed) {
-                                    savePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                                } else {
-                                    saveCardImage()
-                                }
-                            },
-                            CapsuleMenuItem("导入聊天记录") {
-                                importChatLauncher.launch(
-                                    arrayOf("application/jsonl", "text/plain", "application/octet-stream"),
-                                )
-                            },
-                            CapsuleMenuItem("删除这张卡") { confirmDeleteCard = true },
-                        ),
-                    )
-                }
+            // 同聊天页：形变起点 = 页头那颗 40dp 玻璃圆（DetailHeader 量好传下来），
+            // 圆的淡出也在页头里做，页面不再自己量/改 alpha。
+            val capsuleAnchor = LocalCapsuleAnchor.current
+            CapsuleIcon(icon = Icons.Filled.MoreVert, contentDescription = "更多") {
+                capsuleMenu.show(
+                    anchor = capsuleAnchor,
+                    items = listOf(
+                        CapsuleMenuItem("编辑卡片") { viewModel.openCardEditor() },
+                        CapsuleMenuItem("保存卡图") {
+                            val needed = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                                ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                                ) != PackageManager.PERMISSION_GRANTED
+                            if (needed) {
+                                savePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                            } else {
+                                saveCardImage()
+                            }
+                        },
+                        CapsuleMenuItem("导入聊天记录") {
+                            importChatLauncher.launch(
+                                arrayOf("application/jsonl", "text/plain", "application/octet-stream"),
+                            )
+                        },
+                        CapsuleMenuItem("删除这张卡") { confirmDeleteCard = true },
+                    ),
+                )
             }
         },
     ) { padding ->

@@ -1,5 +1,7 @@
 package app.tavern
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,8 +46,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -298,6 +303,17 @@ private fun DetailHeader(
     // 按压来源：缩放/压暗在 GlassSurface 上，点击在里面的 Box 上，两者共用同一个 source
     val backPress = remember { MutableInteractionSource() }
     val actionPress = remember { MutableInteractionSource() }
+    // 菜单开着时让**整颗动作胶囊**淡出（不是只藏图标）：菜单第一帧就是同一颗圆的形状与尺寸，
+    // 交接期间圆不该还留在原地（2026-12-01 真机回执第 7 条）。
+    val capsuleMenu = LocalCapsuleMenu.current
+    val actionAlpha = animateFloatAsState(
+        targetValue = if (capsuleMenu.isOpen) 0f else 1f,
+        animationSpec = tween(Motion.Fast, easing = Motion.Decelerate),
+        label = "headerActionCapsule",
+    )
+    // 动作胶囊的窗口矩形：菜单形变的起点。量在缩放层**外面**（按压 1.25 倍是 GlassSurface
+    // 自己节点上的 graphicsLayer，包裹层的布局尺寸不受影响），所以任何时刻量都稳定。
+    val actionAnchor = remember { mutableStateOf(Rect.Zero) }
     // 磨砂条收到页头底边就结束；半透明色罩还要往下多一段收尾，内容才不会一刀切地出现
     val useBand = frosted && glass
     val tail = if (useBand) 0.dp else HeaderFadeTail
@@ -381,21 +397,39 @@ private fun DetailHeader(
             }
 
             if (actions != null) {
-                GlassSurface(
-                    frost = frost,
-                    contentOrigin = contentOrigin,
-                    glass = glass,
-                    // 二级页只有一个动作，做成正圆（之前是胶囊，宽度大于高度看着像圆角矩形）
-                    shape = CircleShape,
-                    modifier = Modifier.size(DetailActionHeight),
-                    interactionSource = actionPress,
+                Box(
+                    modifier = Modifier
+                        .size(DetailActionHeight)
+                        .onGloballyPositioned {
+                            // **不要**用 boundsInWindow()：它会把按压放大的包围盒算进来
+                            // （日志里起点在 143~156px 之间抖，就是因为量在了按下那一刻）。
+                            actionAnchor.value = Rect(
+                                it.positionInWindow(),
+                                Size(it.size.width.toFloat(), it.size.height.toFloat()),
+                            )
+                        }
+                        .graphicsLayer { alpha = actionAlpha.value },
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
+                    GlassSurface(
+                        frost = frost,
+                        contentOrigin = contentOrigin,
+                        glass = glass,
+                        // 二级页只有一个动作，做成正圆（之前是胶囊，宽度大于高度看着像圆角矩形）
+                        shape = CircleShape,
+                        modifier = Modifier.matchParentSize(),
+                        interactionSource = actionPress,
                     ) {
-                        CompositionLocalProvider(LocalGlassPress provides actionPress) { actions() }
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            CompositionLocalProvider(
+                                LocalGlassPress provides actionPress,
+                                // 页面从这里拿"那颗圆"的矩形去开菜单（它自己量不到）
+                                LocalCapsuleAnchor provides actionAnchor.value,
+                            ) { actions() }
+                        }
                     }
                 }
             }

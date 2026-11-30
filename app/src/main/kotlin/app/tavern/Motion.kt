@@ -2,6 +2,7 @@ package app.tavern
 
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
 
@@ -134,4 +135,30 @@ object Motion {
      * （滞后太大时最后几行会被输入胶囊盖住）。
      */
     val Follow: SpringSpec<Float> = spring(dampingRatio = 1.0f, stiffness = 700f)
+
+    /**
+     * 胶囊 → 菜单的**形变**时长。
+     *
+     * 360ms：这条形变要跨 ~600px、同时改变宽高和圆角，属于"这道变化本身就是要看清楚的"
+     * 那一类（同 [InputExpand] / [Entry] 的例外），可以比常规过渡长一档；280ms 时前半段
+     * 就冲完了，观感接近"弹出"。
+     */
+    const val Morph = 360
+
+    /**
+     * 形变曲线：`FastOutSlowInEasing`（0.4, 0, 0.2, 1）。
+     *
+     * 为什么不是 [Decelerate] / [Standard]：两条都是**快出**。按贝塞尔采样，同一进度在
+     * 25% / 50% / 75% 时间点分别走到：
+     *
+     * | 曲线 | 25% | 50% | 75% |
+     * |---|---|---|---|
+     * | [Decelerate] `(0.25,0.46,0.45,0.94)` | 45% | 77% | 94% |
+     * | [Standard] `(0.2,0,0,1)` | ~61% | ~88% | ~97% |
+     * | **本曲线** `(0.4,0,0.2,1)` | ~25% | ~77% | ~95% |
+     *
+     * 本曲线前半段几乎与时间同步（形变一开始就看得见、又不会一冲到底），最后一段收得慢，
+     * 收尾像"落定"而不是"停住"。**只给形变用**，别拿去替换转场/入场曲线（那里的快出是刻意的）。
+     */
+    val MorphCurve: Easing = FastOutSlowInEasing
 }
