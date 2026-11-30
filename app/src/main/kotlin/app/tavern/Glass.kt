@@ -175,6 +175,7 @@ private class LiquidEffectCache {
     private var builtTintAlpha = -1f
     private var builtFace: Color? = null
     private var effect: ComposeRenderEffect? = null
+    private var lastLogAt = 0L
 
     fun effectFor(
         layerSize: IntSize,
@@ -186,14 +187,8 @@ private class LiquidEffectCache {
         faceColor: Color,
         spec: LiquidGlassSpec,
     ): ComposeRenderEffect? {
-        // 逐字段比，不拼 key 对象：这条会在**每次绘制**跑（十几块玻璃 × 120Hz），别在这儿分配。
-        // `spec` 用同一性比：`LiquidGlassSpec` 是共享实例，重建 = 该重建着色器。
-        if (
-            builtSize == layerSize && builtShape == shape && builtSpec === spec &&
-            builtTint == tint && builtTintAlpha == tintAlpha && builtFace == faceColor
-        ) {
-            return effect
-        }
+        // **诊断期（apk-m261）**：不再按字段跳过，每次进这里都重建 —— 先把"缓存/图层失效"
+        // 这条路彻底排除，同时把几何打进日志（限流 150ms），下一条日志就能看出它跟不跟着面板长。
         builtSize = layerSize
         builtShape = shape
         builtSpec = spec
@@ -210,6 +205,15 @@ private class LiquidEffectCache {
             faceColor = faceColor,
             spec = spec,
         )
+        val now = System.currentTimeMillis()
+        if (now - lastLogAt >= 150) {
+            lastLogAt = now
+            AppLog.i(
+                "glass",
+                "着色器几何 层=${layerSize.width}x${layerSize.height} " +
+                    "形状=${layerSize.width - padPx * 2}x${layerSize.height - padPx * 2}",
+            )
+        }
         return effect
     }
 }

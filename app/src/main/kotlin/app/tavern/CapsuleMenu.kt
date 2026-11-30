@@ -31,8 +31,11 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -196,8 +199,30 @@ fun CapsuleMorphHost(
                 frames[0] += 1
             }
         }
+        // TODO(诊断包 apk-m261)：半程打一行宿主真实几何，和 `glass 着色器几何` 对齐时间轴，
+        // 好判断"着色器有没有跟着面板长"。下一版删掉。
+        val probe = launch {
+            while (true) {
+                withFrameNanos { }
+                val q = p.value
+                if (q >= 0.5f) {
+                    val l = startLeft + (targetLeft - startLeft) * q
+                    val tp = startTop + (targetTop - startTop) * q
+                    val ww = startW + (targetW - startW) * q
+                    val hh = startH + (targetH - startH) * q
+                    AppLog.i(
+                        "ui",
+                        "胶囊菜单 诊断 半程 p=$q 节点=(${l.roundToInt()},${tp.roundToInt()} " +
+                            "${ww.roundToInt()}x${hh.roundToInt()}) 上层=${ww.roundToInt() + padPx * 2}" +
+                            "x${hh.roundToInt() + padPx * 2}",
+                    )
+                    break
+                }
+            }
+        }
         p.animateTo(target, spec)
         ticker.cancel()
+        probe.cancel()
         val elapsed = System.currentTimeMillis() - started
         if (opening) {
             AppLog.i("ui", "胶囊菜单形变 完成 帧=${frames[0]} 实耗=${elapsed}ms")
@@ -223,6 +248,7 @@ fun CapsuleMorphHost(
     val faceAlpha = MenuFaceOverlayAlpha * pv
 
     val actionPress = remember { MutableInteractionSource() }
+    val padPx = with(density) { GlassBlur.roundToPx() }
 
     Box(Modifier.fillMaxSize()) {
         // 遮罩：只负责"点空白收起"，不压暗（灰罩会把玻璃观感全毁掉）。
@@ -268,7 +294,9 @@ fun CapsuleMorphHost(
                                 val s = if (iconAlpha <= 0.01f) 1f else 1f - 0.1f * pv
                                 scaleX = s
                                 scaleY = s
-                            },
+                            }
+                            // TODO(诊断包 apk-m261)：确认那圈蓝环是不是图标层 —— 下一版删掉。
+                            .drawBehind { drawRect(color = Color.Magenta, style = Stroke(3f)) },
                     ) {
                         // 和页头里同样的摆法：`CapsuleIcon` 自己是 44−8=36dp 的盒子，
                         // 靠这一层 Row 在 40dp 圆里居中（少这层图标会往左上偏 2dp）。
