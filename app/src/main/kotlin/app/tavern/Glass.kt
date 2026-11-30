@@ -156,7 +156,7 @@ private fun Modifier.expandForBlur(pad: Int): Modifier = layout { measurable, co
  */
 private fun Modifier.layerSizeInto(cache: LiquidEffectCache): Modifier = layout { measurable, constraints ->
     val placeable = measurable.measure(constraints)
-    cache.layerSize = IntSize(placeable.width, placeable.height)
+    cache.noteLayerSize(IntSize(placeable.width, placeable.height))
     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
 
@@ -168,6 +168,7 @@ private fun Modifier.layerSizeInto(cache: LiquidEffectCache): Modifier = layout 
  */
 private class LiquidEffectCache {
     var layerSize: IntSize = IntSize.Zero
+        private set
     private var builtSize: IntSize = IntSize.Zero
     private var builtShape: Shape? = null
     private var builtSpec: LiquidGlassSpec? = null
@@ -175,7 +176,20 @@ private class LiquidEffectCache {
     private var builtTintAlpha = -1f
     private var builtFace: Color? = null
     private var effect: ComposeRenderEffect? = null
-    private var lastLogAt = 0L
+    // 诊断包（apk-m261）：分别数"布局尺寸变了几次"和"着色器重建了几次"。
+    // 形变一次约 44 帧：两条计数应当同步增长；若布局在涨而重建只有一两次，
+    // 就说明 `graphicsLayer` 的块没有每帧跑（效果冻结在早期尺寸）。
+    private var sizeUpdates = 0
+    private var rebuilds = 0
+
+    fun noteLayerSize(size: IntSize) {
+        if (size == layerSize) return
+        layerSize = size
+        sizeUpdates += 1
+        if (sizeUpdates % 4 == 1) {
+            AppLog.i("glass", "布局尺寸 #$sizeUpdates 层=${size.width}x${size.height}")
+        }
+    }
 
     fun effectFor(
         layerSize: IntSize,
@@ -187,14 +201,21 @@ private class LiquidEffectCache {
         faceColor: Color,
         spec: LiquidGlassSpec,
     ): ComposeRenderEffect? {
-        // **诊断期（apk-m261）**：不再按字段跳过，每次进这里都重建 —— 先把"缓存/图层失效"
-        // 这条路彻底排除，同时把几何打进日志（限流 150ms），下一条日志就能看出它跟不跟着面板长。
+        // 逐字段比，不拼 key 对象：这条会在**每次绘制**跑（十几块玻璃 × 120Hz），别在这儿分配。
+        // `spec` 用同一性比：`LiquidGlassSpec` 是共享实例，重建 = 该重建着色器。
+        if (
+            builtSize == layerSize && builtShape == shape && builtSpec === spec &&
+            builtTint == tint && builtTintAlpha == tintAlpha && builtFace == faceColor
+        ) {
+            return effect
+        }
         builtSize = layerSize
         builtShape = shape
         builtSpec = spec
         builtTint = tint
         builtTintAlpha = tintAlpha
         builtFace = faceColor
+        val started = System.nanoTime()
         effect = buildLiquidGlassEffect(
             nodeSize = layerSize,
             shapeSize = IntSize(layerSize.width - padPx * 2, layerSize.height - padPx * 2),
@@ -205,13 +226,14 @@ private class LiquidEffectCache {
             faceColor = faceColor,
             spec = spec,
         )
-        val now = System.currentTimeMillis()
-        if (now - lastLogAt >= 150) {
-            lastLogAt = now
+        rebuilds += 1
+        val ms = (System.nanoTime() - started) / 1_000_000
+        // 诊断包：每 2 次重建记一条（形变一轮约 22 行）—— 写日志本身有 I/O，别把 44 帧全记满。
+        if (rebuilds % 2 == 1) {
             AppLog.i(
                 "glass",
-                "着色器几何 层=${layerSize.width}x${layerSize.height} " +
-                    "形状=${layerSize.width - padPx * 2}x${layerSize.height - padPx * 2}",
+                "着色器重建 #$rebuilds 层=${layerSize.width}x${layerSize.height} " +
+                    "形状=${layerSize.width - padPx * 2}x${layerSize.height - padPx * 2} 耗时=${ms}ms",
             )
         }
         return effect
