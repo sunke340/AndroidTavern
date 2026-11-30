@@ -40,7 +40,6 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
@@ -146,6 +145,73 @@ private fun Modifier.expandForBlur(pad: Int): Modifier = layout { measurable, co
     layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(-pad, -pad) }
 }
 
+/**
+ * 把本帧 layout 出来的**真实**节点尺寸写进 [LiquidEffectCache]（纯字段，不是 state）。
+ *
+ * 为什么不读 `onSizeChanged`：它在 layout 里写 state，要等下一帧重组才生效 ——
+ * 形变每帧都在改尺寸，着色器就会永远慢一帧。这里写的字段在**同一个 frame 的 draw 阶段**
+ * 就被 [Modifier.graphicsLayer] 读到，SDF 和面板永远同尺寸。
+ */
+private fun Modifier.layerSizeInto(cache: LiquidEffectCache): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    cache.layerSize = IntSize(placeable.width, placeable.height)
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+}
+
+/**
+ * 着色器几何的缓存：**尺寸变了才重建**（形变每帧都会变，静止时一次都不建）。
+ *
+ * 键里必须含 `shape` / `tint` / `spec`：形变期间圆角与面浓度也在变，
+ * 只按尺寸缓存会让它们慢一帧。
+ */
+private class LiquidEffectCache {
+    var layerSize: IntSize = IntSize.Zero
+    private var builtSize: IntSize = IntSize.Zero
+    private var builtShape: Shape? = null
+    private var builtSpec: LiquidGlassSpec? = null
+    private var builtTint: Color? = null
+    private var builtTintAlpha = -1f
+    private var builtFace: Color? = null
+    private var effect: ComposeRenderEffect? = null
+
+    fun effectFor(
+        layerSize: IntSize,
+        padPx: Int,
+        shape: Shape,
+        density: androidx.compose.ui.unit.Density,
+        tint: Color,
+        tintAlpha: Float,
+        faceColor: Color,
+        spec: LiquidGlassSpec,
+    ): ComposeRenderEffect? {
+        // 逐字段比，不拼 key 对象：这条会在**每次绘制**跑（十几块玻璃 × 120Hz），别在这儿分配。
+        // `spec` 用同一性比：`LiquidGlassSpec` 是共享实例，重建 = 该重建着色器。
+        if (
+            builtSize == layerSize && builtShape == shape && builtSpec === spec &&
+            builtTint == tint && builtTintAlpha == tintAlpha && builtFace == faceColor
+        ) {
+            return effect
+        }
+        builtSize = layerSize
+        builtShape = shape
+        builtSpec = spec
+        builtTint = tint
+        builtTintAlpha = tintAlpha
+        builtFace = faceColor
+        effect = buildLiquidGlassEffect(
+            nodeSize = layerSize,
+            shapeSize = IntSize(layerSize.width - padPx * 2, layerSize.height - padPx * 2),
+            shape = shape,
+            density = density,
+            tint = tint,
+            tintAlpha = tintAlpha,
+            faceColor = faceColor,
+            spec = spec,
+        )
+        return effect
+    }
+}
+
 /** 玻璃浮层要的两样东西：磨砂素材 + 内容原点。浮层（页头/底栏/输入区）用它反过来采样"背后的内容"。 */
 class GlassBackdrop(
     val frost: GraphicsLayer,
@@ -228,28 +294,19 @@ fun GlassSurface(
     val density = LocalDensity.current
     val pad = with(density) { GlassBlur.roundToPx() }
     var nodeOrigin by remember { mutableStateOf(Offset.Zero) }
-    var nodeSize by remember { mutableStateOf(IntSize.Zero) }
 
     // 液态玻璃：把这条磨砂层当"底片"喂给着色器，边缘做真折射。
-    // 首帧还没量到尺寸 → null，走老样式；量到之后重建成着色器版本。
-    val liquidEffect = remember(nodeSize, shape, liquid, fillColor, glass, frost) {
-        val spec = liquid
-        if (glass && frost != null && spec != null) {
-            buildLiquidGlassEffect(
-                nodeSize = IntSize(nodeSize.width + pad * 2, nodeSize.height + pad * 2),
-                shapeSize = nodeSize,
-                shape = shape,
-                density = density,
-                tint = fillColor ?: Color.White,
-                tintAlpha = fillColor?.alpha ?: 0f,
-                faceColor = surface,
-                spec = spec,
-            )
-        } else {
-            null
-        }
-    }
-    val liquidOn = liquidEffect != null
+    //
+    // 尺寸**必须**在 draw 期取本帧的（[LiquidEffectCache] + [layerSizeInto]），不能像以前那样
+    // 从 `onSizeChanged` 的 state 拿：那个 state 在 layout 里写、要下一帧重组才生效，
+    // 于是形变期间着色器永远按**上一帧**的尺寸画 SDF。120Hz 上形变峰值一帧约 7dp，
+    // 表现就是"高光圈缩在面板边缘里面、和面板不贴合"（2026-12-01 真机，日志 44 帧/370ms）。
+    // 着色器编译失败要能退回描边样式：draw 期建不出来就置这个，下一帧整体走老路径。
+    // 注意 `liquidOn` 必须把它算进去 —— 否则失败了还是走"着色器路径"，面板会没有面。
+    var shaderFailed by remember { mutableStateOf(false) }
+    val spec = liquid
+    val liquidOn = glass && frost != null && spec != null && glassSupported && !shaderFailed
+    val effectCache = remember { LiquidEffectCache() }
 
     // 诊断（2026-11-24）：非默认档（页头带 / 弹层）到底有没有跑着色器、参数是多少。
     // 真机没有 logcat，只能靠日志事后区分"改了参数没感觉"和"根本没生效"。
@@ -298,7 +355,6 @@ fun GlassSurface(
     // 缩放在外壳上：按下时投影、高光、内容一起缩，不会出现"只有图标变小"的错位。
     Box(
         modifier = modifier
-            .onSizeChanged { nodeSize = it }
             .onGloballyPositioned { nodeOrigin = it.positionInWindow() }
             .graphicsLayer {
                 scaleX = press.value
@@ -349,7 +405,29 @@ fun GlassSurface(
                         // 先模糊再折射：模糊挂在内层节点，着色器挂在外层（同一节点只能有一个 renderEffect）
                         .then(
                             if (liquidOn) {
-                                Modifier.graphicsLayer { renderEffect = liquidEffect }
+                                Modifier
+                                    // 本帧 layout 的真实尺寸（面板 + 每边 pad）；draw 期读它建 SDF
+                                    .layerSizeInto(effectCache)
+                                    .graphicsLayer {
+                                        val layer = effectCache.layerSize
+                                        val glassSpec = spec
+                                        renderEffect = if (layer.width <= 0 || glassSpec == null) {
+                                            null
+                                        } else {
+                                            val built = effectCache.effectFor(
+                                                layerSize = layer,
+                                                padPx = pad,
+                                                shape = shape,
+                                                density = density,
+                                                tint = fillColor ?: Color.White,
+                                                tintAlpha = fillColor?.alpha ?: 0f,
+                                                faceColor = surface,
+                                                spec = glassSpec,
+                                            )
+                                            if (built == null) shaderFailed = true
+                                            built
+                                        }
+                                    }
                             } else {
                                 Modifier
                             },
