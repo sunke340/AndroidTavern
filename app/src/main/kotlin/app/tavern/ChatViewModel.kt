@@ -1512,6 +1512,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 ),
             )
         }
+        // 会话列表那一行的副行是"最后一条消息"（开场白就是最后一条）：库改了但列表不重读，
+        // 预览还挂着旧人设名 / 原始 `<user>`（用户 2026-12-01 回执第 1 条）。
+        refreshSessions()
         AppLog.i("config", "人设变了：开场白重算「$oldUserName」→「${snapshot.effectiveUserName}」")
     }
 
