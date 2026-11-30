@@ -174,6 +174,16 @@ fun GlassCapsuleMenuHost(
                 "终点=(${targetLeftPx.roundToInt()},${targetTopPx.roundToInt()} " +
                 "${targetWidthPx.roundToInt()}x${targetHeightPx.roundToInt()}) ${Motion.Morph}ms",
         )
+        // 诊断（2026-12-01）：面板外那圈"更大的板"到底是谁 —— 这一版把投影关掉了。
+        // 日志同时给出两个候选宽度，真机复验时对一眼就能定：
+        // 外侧还剩约 padPx 的边 → 不是投影（是玻璃的模糊外扩）；一点边都没有 → 就是投影。
+        AppLog.i(
+            "ui",
+            "胶囊菜单 面板=${targetWidthPx.roundToInt()}x${targetHeightPx.roundToInt()} " +
+                "玻璃外扩=${with(density) { GlassBlur.roundToPx() }}px " +
+                "投影=关（原先 ${with(density) { ShadowBlur.roundToPx() }}px/" +
+                "${(ShadowAlpha * 100).roundToInt()}%）",
+        )
         morph.animateTo(1f, tween(Motion.Morph, easing = Motion.MorphCurve))
         // 记帧数：真机上"没看到形变"要能区分"根本没播"和"掉帧只剩终态"
         AppLog.i("ui", "胶囊菜单形变 完成 帧=${frames[0]}")
@@ -220,6 +230,11 @@ fun GlassCapsuleMenuHost(
                     contentOrigin = contentOrigin,
                     glass = glass,
                     shape = RoundedCornerShape(radiusDp.dp),
+                    // **不要投影**（2026-12-01）：14dp/10% 的投影贴着面板，最暗处正好落在面板边缘，
+                    // 眼睛读成"玻璃背后还有一块更大的板"，于是画在面板边上的亮线显得内缩
+                    // （用户两轮都指出"高光圈在内部"）。动作单早就是 shadow = false，观感没问题；
+                    // 菜单和它一样靠"玻璃面 + 亮线"分层。
+                    shadow = false,
                     // 起点与胶囊同一个档（Default），面浓度由 fillColor 按 p 补到菜单那一档
                     // （0.60）：第一帧材质完全一致，不会"啪"一下换面。
                     liquid = LiquidGlassSpec.Default,

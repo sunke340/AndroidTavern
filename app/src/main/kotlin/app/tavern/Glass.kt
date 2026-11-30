@@ -102,8 +102,10 @@ private const val MinPressVisibleMs = 90L
 // 模糊半径：投影是**四周均匀扩散**的一圈软光晕（2026-11-23 用户：不能只往下偏）。
 // 早先 18dp 配 4dp 下沉时，小圆钮（44dp）等于套了个灰环、边缘高光被吃掉；
 // 现在只靠模糊半径控制扩散范围，不下沉。
-private val ShadowBlur = 14.dp
-private const val ShadowAlpha = 0.10f
+// internal：胶囊菜单要在日志里报"原先的投影宽度"（区分"面板外那圈是投影"还是"是玻璃外扩"），
+// 自己抄一份数字迟早会和这里漂开。
+internal val ShadowBlur = 14.dp
+internal const val ShadowAlpha = 0.10f
 
 /**
  * 「只在下沿投影」用的那一条：高度和浓度。
