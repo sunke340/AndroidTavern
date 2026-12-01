@@ -389,16 +389,8 @@ fun GlassSurface(
     // 着色器编译失败要能退回描边样式：draw 期建不出来就置这个，下一帧整体走老路径。
     // 注意 `liquidOn` 必须把它算进去 —— 否则失败了还是走"着色器路径"，面板会没有面。
     var shaderFailed by remember { mutableStateOf(false) }
-    // **转场降档**（`apk-m270`）：页面在转场动画里时，玻璃只画"磨砂底片 + 面 + 描边"，
-    // 不跑 42px 高斯模糊、不跑 AGSL、不画模糊投影。
-    //
-    // 为什么：m268 的探针量到转场每帧 gpu 5–16ms（进聊天 13–16），大头就是这一堆
-    // 每帧重算的模糊/着色器 —— 而滑动期间画面一个像素都没变。动着的画面里这些细节看不出，
-    // 帧率却回得来。静态时一切照旧（含折射、亮线、投影）。
-    val inTransition = LocalPageAnimating.current()
     val spec = liquid
-    val liquidOn = glass && frost != null && spec != null && glassSupported && !shaderFailed &&
-        !inTransition
+    val liquidOn = glass && frost != null && spec != null && glassSupported && !shaderFailed
     val effectCache = remember { LiquidEffectCache() }
 
     // 诊断（2026-11-24）：非默认档（页头带 / 弹层）到底有没有跑着色器、参数是多少。
@@ -454,7 +446,7 @@ fun GlassSurface(
                 scaleY = press.value
             },
     ) {
-        if (glass && shadow && shadowBottomOnly && !inTransition) {
+        if (glass && shadow && shadowBottomOnly) {
             // 只投下沿：一条贴着形状底边的细带，模糊后向下散成软影、向上留一点内阴影
             Box(
                 Modifier
@@ -467,7 +459,7 @@ fun GlassSurface(
                         drawRect(Color.Black.copy(alpha = BottomShadowAlpha * shadowScale))
                     },
             )
-        } else if (glass && shadow && !inTransition) {
+        } else if (glass && shadow) {
             // 投影：一层模糊的黑色胶囊，四周均匀扩散（不下沉）。模糊自带渐变，内部不会出亮度台阶。
             // 必须 Unbounded：默认的 Rectangle 会把模糊结果裁到节点边界，光晕就没了。
             //
@@ -554,11 +546,7 @@ fun GlassSurface(
                             },
                         ),
                 ) {
-                    Canvas(
-                        Modifier
-                            .fillMaxSize()
-                            .then(if (inTransition) Modifier else Modifier.blur(GlassBlur)),
-                    ) {
+                    Canvas(Modifier.fillMaxSize().blur(GlassBlur)) {
                         val origin = nodeOrigin - contentOrigin()
                         // 这个节点比玻璃面大一圈，所以先把 pad 加回来；小层是 1/FrostScale 的，换算过去。
                         translate(left = pad.toFloat(), top = pad.toFloat()) {

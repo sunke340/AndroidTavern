@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
@@ -110,6 +111,13 @@ internal fun <S> PageStack(
      * 落在动画**之前**，而不是吃掉动画的前几帧。
      */
     var warming by remember { mutableStateOf(false) }
+    /**
+     * 正在离场的那一页（只有转场期间非空）。
+     *
+     * 常驻的根页也在 `pages` 里，但**不参与绘制**；真正要画的是"目标页 + 离场页"这一对。
+     * 靠这个值区分，避免转场时冒出第三页（也会白花一页的绘制）。
+     */
+    var leavingNow by remember { mutableStateOf<Destination?>(null) }
     val progress = remember { Animatable(1f) }
     val latestOnRemoved by rememberUpdatedState(onRemoved)
 
@@ -140,8 +148,12 @@ internal fun <S> PageStack(
         // 如果 pages 先加新页、而 running/进度还是上一轮的值（progress = 1），
         // 那离场页会先用 p=1 的终态渲染一帧 —— 进方向是 `-w/4`、返回是 `+w` 的一帧闪现，
         // 肉眼看就是"整屏跳一下"，也就是用户说的闪烁。
+        leavingNow = from
         progress.snapTo(0f)
         running = false
+        // 目标页可能还留在历史里（返回就是这种情况）——先摘掉再压到末尾，
+        // 否则同一个 `key(dest)` 会在一层里出现两份（状态会串、Compose 也会报重复 key）。
+        pages.remove(target)
         pages.add(target)
         val animating = mode != NavAnimation.None
         var warmMs = 0L
@@ -211,11 +223,20 @@ internal fun <S> PageStack(
             // 淡入（减动效）与位移共用同一条时长曲线，保证两档切换时节奏一致
             progress.animateTo(1f, tween(Motion.Slow, easing = Motion.Decelerate))
             running = false
+            leavingNow = null
             // 统计协程要等下一帧才醒；给个上限，避免它卡住转场收尾
             withTimeoutOrNull(500) { stats.join() }
         }
-        // 只留下目标页（从头删，目标页永远在最后，所以它的组合不会被丢掉）
-        while (pages.size > 1) pages.removeAt(0)
+        // 留下：**根页（tabs）+ 目标页**。
+        //
+        // 根页常驻组合树（`apk-m271`，用户 2026-12-02 点名要的）：以前转场结束就把它扔掉，
+        // 返回 tabs 时整页要重新组合 + 测量 + 绘制（真机预热 150–280ms），而且列表滚动位置
+        // 也会丢。现在它只是"不画"（见下面 drawWithContent），返回时零重建。
+        // 其余离场页照旧释放，最多常驻两页。
+        val keep = LinkedHashSet<Destination>()
+        pages.firstOrNull { it == Destination.Tabs }?.let { keep.add(it) }
+        keep.add(target)
+        pages.retainAll(keep)
         snapshots.keys.retainAll(pages.toSet())
         latestOnRemoved(from)
     }
@@ -228,7 +249,8 @@ internal fun <S> PageStack(
         // （见 pitfalls「尺寸变了不等于图层失效」）。
         // 还没开始转场（目标刚变、效应还没跑，或者第一帧）：**只画原来那页、不做任何变换**。
         // 这一帧的画面与点击前完全一致，所以不会闪；转场从下一帧开始。
-        val visible = if (running || warming) pages else listOf(pages.last())
+        // 保留页**全部**参与组合（隐藏的根页只是为了别重建，不画，见下面的 drawWithContent）
+        val visible = pages
         visible.forEach { dest ->
             key(dest) {
                 val isIncoming = dest == target
@@ -237,10 +259,19 @@ internal fun <S> PageStack(
                 // 预热帧里入场页要**画在屏上**才不会被渲染器跳过，所以它得在最上层
                 // （返回方向本来是旧页在上，会把它整个盖住）。
                 val warmOnTop = warming && isIncoming
+                val idle = !running && !warming
+                // 空闲时目标页必须在最上层：下面的常驻页虽然不画，命中测试还在
+                // （不自上而下先吃掉事件，就会点到看不见的那一页上）。
+                val depth = when {
+                    warmOnTop -> 2f
+                    idle -> if (isIncoming) 1f else 0f
+                    onTop -> 1f
+                    else -> 0f
+                }
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .zIndex(if (warmOnTop) 2f else if (onTop) 1f else 0f)
+                        .zIndex(depth)
                         .graphicsLayer {
                             val w = size.width
                             // 动画进度**在块里读**：只更新图层，不触发重组（见上面那段注释）。
@@ -270,6 +301,11 @@ internal fun <S> PageStack(
                                 alpha = 1f
                                 translationX = if (forward) -w / 4f * q else w * q
                             }
+                        }
+                        .drawWithContent {
+                            // 只画"目标页 + 离场页"。常驻的根页**不画**（组合与布局保留）——
+                            // 返回它时零重建，平时又不为它花每一帧的绘制。
+                            if (isIncoming || dest == leavingNow) drawContent()
                         },
                 ) {
                     // 当前页用实时状态；离场页用它自己那份快照
