@@ -1553,3 +1553,18 @@ insets 先给 0 → 页头带量成 56dp、着色器按 56dp 建好；insets 到
 `new RuntimeShader(source)` —— 形变 44 帧就是 44 次 AGSL 重编译，首次展开（驱动没缓存）
 那几帧必超预算，观感是"变形中左右瞬移 2mm"。改成每个面只建一次、之后只 `setFloatUniform`
 （必要时再包一层轻量 effect wrapper），首建耗时打一条日志（`着色器首建 Xms`）以便摘出来。
+
+## 预热首帧：全屏中间层只喂磨砂，可以直接按 1/8 录（2026-12-01 晚，`apk-m266`）
+
+二级页骨架原来是三步：`layer.record { 底色 + 整页 }` → `drawLayer(layer)` → `recordFrost(frost, layer)`。
+那份全屏层（1260×2800 ARGB ≈14MB）**除了喂磨砂没有第二个消费者** —— 屏幕上看到的画面
+完全等于它自己。所以可以直接 `drawContent()` 上屏、再
+`recordFrostOf(frost, size) { drawRect(背景, size = 全尺寸); drawContent() }` 按 1/FrostScale
+录一份：省一张全屏纹理 + 一次全屏回填（m265 实测「录图层 5ms + 贴回/磨砂 4ms」）。
+
+**代价要写清楚**：内容显示列表每帧录两遍（屏幕一遍、小层一遍）。省的是像素与显存，
+不是"重画一遍内容"那笔账 —— 滚动页（聊天）净赚还是净亏，只能真机看。B 只动了
+`GlassDetailScaffold`；`MainScreen`（一级 tabs）与 `GalleryScreen` 仍是旧的三步。
+
+**配套的一条**：列表底部让位这种"首帧兜底值"要等于实测值。原来给 80dp、实测 48dp，
+反排列表锚在底部 → `onSizeChanged` 更正的那一帧就是整列表重排一次（A 就是改这一条）。
