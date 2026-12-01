@@ -1349,8 +1349,14 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
     }
 }
 
-/** 输入区总高：**首帧的兜底值**，实测到真实高度之后就用实测的（聚焦会翻倍）。 */
-private val ChatInputAreaHeight: Dp = 80.dp
+/**
+ * 输入区**收起态**的高度：列表底部让位的首帧初值。
+ *
+ * 真机实测 48dp（168px@3.5）。初值给 80dp 的话首帧会多让 32dp，`onSizeChanged` 量到真实值
+ * 再缩回来 —— 反排列表锚在底部，那一缩就是同帧一次整列表重排（m266 把它省掉）。
+ * 展开态（聚焦 / 有字）是 `animateDpAsState` 从收起态长上去的，首帧本来就是收起态，所以这个初值不会撞上展开高度。
+ */
+private val ChatInputAreaHeight: Dp = 48.dp
 
 /** 输入区里圆钮的直径：发送与模型两个钮同尺寸、同材质，才是"对称"。 */
 private val ChatBarButtonSize: Dp = 40.dp

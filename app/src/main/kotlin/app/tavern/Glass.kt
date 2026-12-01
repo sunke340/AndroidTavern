@@ -121,21 +121,36 @@ private val BottomShadowHeight = 10.dp
 private const val BottomShadowAlpha = 0.16f
 
 /**
- * 把刚录好的内容层 [from] 按 1/[FrostScale] 再录一份小层 —— 这份就是磨砂素材。
- * 必须在内容层 `record` 之后、同一个 DrawScope 里调用。
+ * 把**内容直接**按 1/[FrostScale] 录进 [frost] —— 这份就是磨砂素材，不经过全屏中间层。
+ *
+ * 为什么可以不经中间层：「先录整页、再缩小」的那份全屏层除了喂磨砂没有第二个消费者，
+ * 却要占一张约 14MB 的全屏纹理（1260×2800 ARGB）并每帧回填一次（真机首帧 4–9ms）。
+ *
+ * [content] 按**原始坐标**画（调用方通常传 `this@drawWithContent.drawContent()`），
+ * 缩放由这里统一加；不透明底色也要调用方自己先铺 —— 小层必须是实心的，
+ * 弹层 / 底栏采到透明底片会被染黑。
  */
-internal fun DrawScope.recordFrost(frost: GraphicsLayer, from: GraphicsLayer, size: IntSize) {
+internal fun DrawScope.recordFrostOf(
+    frost: GraphicsLayer,
+    size: IntSize,
+    content: DrawScope.() -> Unit,
+) {
     frost.record(
         size = IntSize(
             (size.width / FrostScale).toInt().coerceAtLeast(1),
             (size.height / FrostScale).toInt().coerceAtLeast(1),
         ),
     ) {
-        scale(1f / FrostScale, 1f / FrostScale, pivot = Offset.Zero) {
-            drawLayer(from)
-        }
+        scale(1f / FrostScale, 1f / FrostScale, pivot = Offset.Zero) { content() }
     }
 }
+
+/**
+ * 把刚录好的内容层 [from] 按 1/[FrostScale] 再录一份小层 —— 这份就是磨砂素材。
+ * 必须在内容层 `record` 之后、同一个 DrawScope 里调用。
+ */
+internal fun DrawScope.recordFrost(frost: GraphicsLayer, from: GraphicsLayer, size: IntSize) =
+    recordFrostOf(frost, size) { drawLayer(from) }
 
 /**
  * 让节点比父给它的尺寸每边多出 [pad]，并往左上挪同样的距离。

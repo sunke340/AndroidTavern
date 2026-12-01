@@ -45,7 +45,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
@@ -138,7 +137,6 @@ fun GlassDetailScaffold(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val background = MaterialTheme.colorScheme.background
-    val layer = rememberGraphicsLayer()
     // 动作单宿主：二级页自己的录图层（frost）喂给弹层，弹的才是这一页的内容。
     // 页面传进来的优先（那样页面顶层也能 show，不会落到没有宿主的默认实例上）。
     val sheet = sheetController ?: remember { SheetController() }
@@ -183,15 +181,18 @@ fun GlassDetailScaffold(
                     // 内容铺到状态栏后面：页头（含状态栏）磨砂盖住它，滚过去的内容会被糊掉
                     .onGloballyPositioned { origin.value = it.positionInWindow() }
                     .drawWithContent {
+                        // 内容直接画到屏幕上（底色由 Scaffold 的 containerColor 铺），
+                        // 磨砂素材再按 1/FrostScale 单独录一份 —— 不再"先录整页全屏层再贴回"：
+                        // 那一层只喂磨砂，却要每帧一张 14MB 全屏纹理 + 一次全屏回填（m266 去掉）。
+                        drawContent()
                         if (glass) {
-                            layer.record(size = size.toIntSize()) {
-                                drawRect(background)
+                            // 这里的 lambda 按原始坐标画，1/FrostScale 的缩放由 recordFrostOf 加。
+                            // 小层必须是实心的：先铺底色，否则弹层 / 底栏采到透明底片会被染黑。
+                            val fullSize = size
+                            recordFrostOf(frost, fullSize.toIntSize()) {
+                                drawRect(background, size = fullSize)
                                 this@drawWithContent.drawContent()
                             }
-                            drawLayer(layer)
-                            recordFrost(frost, layer, size.toIntSize())
-                        } else {
-                            drawContent()
                         }
                     },
             ) {
