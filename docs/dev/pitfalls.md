@@ -1659,3 +1659,17 @@ LAYOUT_MEASURE / DRAW / SYNC / COMMAND_ISSUE / SWAP_BUFFERS / TOTAL_DURATION`（
 1. 只有"目标页 + 离场页"参与绘制 —— 用 `leavingNow` 标出来，否则转场里会冒出第三页；
 2. 隐藏页仍在命中树里，空闲时目标页必须压在它上面（`zIndex`），否则点在了看不见的那页上；
 3. 入栈前先 `pages.remove(target)` —— 返回时目标页还在历史里，重复 `key(dest)` 会串状态。
+
+## 转场判"画谁"必须用**稳定的、永远指向真页**的那个值（2026-12-02，`apk-m272` 修闪）
+
+`apk-m271` 为常驻根页把绘制判据改成 `isIncoming || dest == leavingNow`，其中 `leavingNow`
+是协程里才设的临时值 —— 结果真机**转场时闪一下**。两处都错：
+1. `target` 变到协程真正跑起来之间会过一帧（LaunchedEffect 在组合之后才执行），那一帧
+   两个判据都不成立 → 整屏空白，下一帧旧页又回来 = 闪；
+2. 保留的根页本来就在 `pages` 里，`target` 一变它立刻成了 `isIncoming`，被当成"原样页"
+   （alpha=1、位移 0）直接盖上去 = 第二个闪。
+
+正解：判据用 `shown`（**屏幕上"底下那页"**），初始化为首屏目标页、转场开始设为离场页、
+转场结束设为目标页 —— 它永远非空、永远指向一页真在 `pages` 里的页。再加两条：
+- 入场页**只在 `running || warming` 时**才画（`target` 刚变、动画没起来那一帧不许上屏）；
+- `NavAnimation.None` 直接 `shown = target`，否则无动画时新页永远画不出来。
