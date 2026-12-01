@@ -30,7 +30,13 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import app.tavern.data.log.AppLog
@@ -119,6 +125,16 @@ internal fun <S> PageStack(
     // 所以页面在绘制阶段调用它不会引起重组（见 LocalPageAnimating 的文档）。
     val animatingNow = remember { { running } }
 
+    // **转场冻结**（`apk-m269`）：动画期间每页只贴一张预热期拍好的图。
+    //
+    // 为什么必须这么做：m268 的探针量出来，转场每帧 `ui` 4ms + `render` 4.5ms + `gpu` 5–16ms
+    // ≈ 14–26ms（预算 8.3ms）。渲染那部分是两页内容 + 每档玻璃的 42px 高斯模糊 + AGSL 着色器
+    // 重跑；而这些在滑动期间**一个像素都没变**。拍成图之后，每帧只剩两次贴图。
+    //
+    // 层次：`freezeLayer` 是页面自己的一层（预热帧里录一次图），`frozen` 是拍好的图（动画期间读）。
+    val freezeLayers = remember { mutableMapOf<Destination, GraphicsLayer>() }
+    val frozen = remember { mutableStateMapOf<Destination, ImageBitmap>() }
+
     // 每一页"作为当前页时的最后一份状态"。
     //
     // **这是必需的，不是优化**：页面读的是全局 UiState，而返回是把状态一起改掉的
@@ -143,6 +159,8 @@ internal fun <S> PageStack(
         progress.snapTo(0f)
         running = false
         pages.add(target)
+        // 上一轮的冻结图作废（本轮要么重新拍、要么走实时绘制）
+        frozen.clear()
         val animating = mode != NavAnimation.None
         var warmMs = 0L
         var warmFrames = 0
@@ -185,6 +203,27 @@ internal fun <S> PageStack(
                 "转场预热 ${mode.name} 新页首帧 ${warmMs}ms（${warmFrames} 帧，" +
                     "等 ${SystemClock.elapsedRealtime() - warmStart}ms）",
             )
+            // 拍图：两页各一张（预热帧已经把内容录进各自的 freezeLayer）。
+            // `toImageBitmap()` 是 suspend 的 GPU 拷贝，几十毫秒以内，放在静止期；
+            // 拍成功之后动画期间就只剩两次贴图。拍不动（拿不到层/抛异常）就退回实时绘制。
+            val freezeStart = SystemClock.elapsedRealtime()
+            var frozenCount = 0
+            for (dest in pages.toList()) {
+                val layer = freezeLayers[dest] ?: continue
+                val bitmap = try {
+                    layer.toImageBitmap()
+                } catch (t: Throwable) {
+                    AppLog.e("nav", "转场冻结失败 ${t.javaClass.simpleName}", t)
+                    null
+                } ?: continue
+                frozen[dest] = bitmap
+                frozenCount += 1
+            }
+            AppLog.i(
+                "nav",
+                "转场冻结 ${mode.name} 捕捉 ${SystemClock.elapsedRealtime() - freezeStart}ms" +
+                    "（$frozenCount 张）",
+            )
         }
         running = animating
         if (running) {
@@ -211,6 +250,8 @@ internal fun <S> PageStack(
             // 淡入（减动效）与位移共用同一条时长曲线，保证两档切换时节奏一致
             progress.animateTo(1f, tween(Motion.Slow, easing = Motion.Decelerate))
             running = false
+            // 动画结束就放掉冻结图：页面回到实时绘制（内容会变）
+            frozen.clear()
             // 统计协程要等下一帧才醒；给个上限，避免它卡住转场收尾
             withTimeoutOrNull(500) { stats.join() }
         }
@@ -237,6 +278,9 @@ internal fun <S> PageStack(
                 // 预热帧里入场页要**画在屏上**才不会被渲染器跳过，所以它得在最上层
                 // （返回方向本来是旧页在上，会把它整个盖住）。
                 val warmOnTop = warming && isIncoming
+                // 这一页的冻结图层：预热帧里把内容录进来，随后拍成图（见 frozen 的注释）
+                val freezeLayer = rememberGraphicsLayer()
+                SideEffect { freezeLayers[dest] = freezeLayer }
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -269,6 +313,25 @@ internal fun <S> PageStack(
                                 // 退场那页：进 = 左移 1/4（视差）；返回 = 整屏向右滑走
                                 alpha = 1f
                                 translationX = if (forward) -w / 4f * q else w * q
+                            }
+                        }
+                        .drawWithContent {
+                            // 三档：有冻结图 → 只贴图；转场/预热帧 → 录进图层再贴（为了拍图）；
+                            // 平时 → 照常画（内容会变：滚动、串流、动画）。
+                            val snap = frozen[dest]
+                            if (snap != null) {
+                                drawImage(
+                                    image = snap,
+                                    dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+                                    filterQuality = FilterQuality.None,
+                                )
+                            } else if (running || warming) {
+                                freezeLayer.record(size = size.toIntSize()) {
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawLayer(freezeLayer)
+                            } else {
+                                drawContent()
                             }
                         },
                 ) {
