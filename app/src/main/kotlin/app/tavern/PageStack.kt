@@ -112,12 +112,15 @@ internal fun <S> PageStack(
      */
     var warming by remember { mutableStateOf(false) }
     /**
-     * 正在离场的那一页（只有转场期间非空）。
+     * **屏幕上"底下那页"**：空闲时等于当前页，转场开始时还是离场那页，转场结束后跟进目标页。
      *
-     * 常驻的根页也在 `pages` 里，但**不参与绘制**；真正要画的是"目标页 + 离场页"这一对。
-     * 靠这个值区分，避免转场时冒出第三页（也会白花一页的绘制）。
+     * 它是"要画谁"的判据之一（另一个是目标页）：常驻的根页、以及已经离场的页都不画。
+     *
+     * ⚠️ 必须**只在转场结束时**更新，不能在转场开始时就丢掉旧值，也不能等协程去设一个
+     * "正在离场"的临时值 —— `target` 变到协程真正跑起来之间会过一帧，那一帧若两个判据
+     * 都不成立，画面就是空的（2026-12-02 真机：转场时闪一下）。
      */
-    var leavingNow by remember { mutableStateOf<Destination?>(null) }
+    var shown by remember { mutableStateOf(target) }
     val progress = remember { Animatable(1f) }
     val latestOnRemoved by rememberUpdatedState(onRemoved)
 
@@ -148,7 +151,9 @@ internal fun <S> PageStack(
         // 如果 pages 先加新页、而 running/进度还是上一轮的值（progress = 1），
         // 那离场页会先用 p=1 的终态渲染一帧 —— 进方向是 `-w/4`、返回是 `+w` 的一帧闪现，
         // 肉眼看就是"整屏跳一下"，也就是用户说的闪烁。
-        leavingNow = from
+        // 转场开始时"底下那页"就是离场页（正常情况下它本来就是 `shown`；
+        // 这里显式写一次，是为了连续快速点按、上一轮被打断时它也总是对的）
+        shown = from
         progress.snapTo(0f)
         running = false
         // 目标页可能还留在历史里（返回就是这种情况）——先摘掉再压到末尾，
@@ -199,6 +204,10 @@ internal fun <S> PageStack(
             )
         }
         running = animating
+        if (!animating) {
+            // 没有动画（`NavAnimation.None`）：不预热、不出场，直接换页
+            shown = target
+        }
         if (running) {
             // 转场期间的帧统计：一次长帧（解析/GC/着色器编译）会把 280ms 的动画直接吃掉，
             // 事后再猜是"哪一步卡"很难，所以把"最长帧"直接写进日志（真机没有 logcat）。
@@ -223,7 +232,8 @@ internal fun <S> PageStack(
             // 淡入（减动效）与位移共用同一条时长曲线，保证两档切换时节奏一致
             progress.animateTo(1f, tween(Motion.Slow, easing = Motion.Decelerate))
             running = false
-            leavingNow = null
+            // 转场结束：屏幕上的"底下那页"换成目标页（旧页随后会被 retainAll 释放）
+            shown = target
             // 统计协程要等下一帧才醒；给个上限，避免它卡住转场收尾
             withTimeoutOrNull(500) { stats.join() }
         }
@@ -303,9 +313,12 @@ internal fun <S> PageStack(
                             }
                         }
                         .drawWithContent {
-                            // 只画"目标页 + 离场页"。常驻的根页**不画**（组合与布局保留）——
-                            // 返回它时零重建，平时又不为它花每一帧的绘制。
-                            if (isIncoming || dest == leavingNow) drawContent()
+                            // 只画"屏幕上原来那页 + 已经在动的目标页"。
+                            // 常驻的根页**不画**（组合与布局保留）：返回它时零重建，
+                            // 平时又不为它花每帧绘制。入场页要等转场真的开始（`running/warming`）
+                            // 才画 —— 否则 `target` 刚变、协程还没跑到的那一帧，它会以
+                            // "原样"（alpha=1、位移 0）直接盖上去，真机表现就是**闪一下**。
+                            if (dest == shown || (isIncoming && (running || warming))) drawContent()
                         },
                 ) {
                     // 当前页用实时状态；离场页用它自己那份快照
