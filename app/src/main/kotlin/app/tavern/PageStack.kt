@@ -303,9 +303,14 @@ private const val SlowFrameNs = 9_000_000L
  * 转场慢帧探针（**只读，不改行为**，`apk-m267`）。
  *
  * 「最长帧 Xms」只说明有一帧迟到，看不出是谁慢：UI 线程（组合 / 测量 / 绘制命令）还是
- * 渲染线程（光栅化 / 着色器）。`FrameMetrics` 把这两个数直接给出来，于是"该省哪一边"
- * 不用再猜。只记**转场期间**、且任一项 ≥ 9ms 的帧，一次转场最多几十行。
+ * 渲染线程（光栅化 / 着色器）。`FrameMetrics` 的分项正好能分开，于是"该省哪一边"不用再猜。
  *
+ * ⚠️ `FrameMetrics` **没有** `UI_DURATION` / `RENDER_DURATION` 这两个常量（第一版写错、
+ * CI 直接 `Unresolved reference`）。官方口径是把分项自己加起来：
+ * UI 线程 = 未知延迟 + 输入处理 + 动画 + 测量布局 + 绘制命令；渲染线程 = 命令提交 + 交换缓冲。
+ * `sync` 单独打：它是 **UI 线程等渲染线程**的时间，高就说明管子后面（GPU）堵了。
+ *
+ * 只记**转场期间**、且总时长 ≥ 9ms 的帧（120Hz 一个 vsync 是 8.3ms）。
  * 真机没有 logcat，所以走 `AppLog`（`tag=frame`）。
  */
 @Composable
@@ -320,14 +325,22 @@ private fun SlowFrameProbe(active: () -> Boolean) {
             val handler = Handler(Looper.getMainLooper())
             val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
                 if (active()) {
-                    val ui = metrics.getMetric(FrameMetrics.UI_DURATION)
-                    val render = metrics.getMetric(FrameMetrics.RENDER_DURATION)
                     val total = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
-                    if (ui >= SlowFrameNs || render >= SlowFrameNs || total >= SlowFrameNs) {
+                    if (total >= SlowFrameNs) {
+                        val ui = metrics.getMetric(FrameMetrics.UNKNOWN_DELAY_DURATION) +
+                            metrics.getMetric(FrameMetrics.INPUT_HANDLING_DURATION) +
+                            metrics.getMetric(FrameMetrics.ANIMATION_DURATION) +
+                            metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION) +
+                            metrics.getMetric(FrameMetrics.DRAW_DURATION)
+                        val render = metrics.getMetric(FrameMetrics.COMMAND_ISSUE_DURATION) +
+                            metrics.getMetric(FrameMetrics.SWAP_BUFFERS_DURATION)
                         AppLog.i(
                             "frame",
-                            "转场慢帧 ui=${ui.msText()} render=${render.msText()} " +
-                                "total=${total.msText()}",
+                            "转场慢帧 total=${total.msText()} ui=${ui.msText()} " +
+                                "render=${render.msText()} " +
+                                "sync=${metrics.getMetric(FrameMetrics.SYNC_DURATION).msText()} " +
+                                "draw=${metrics.getMetric(FrameMetrics.DRAW_DURATION).msText()} " +
+                                "layout=${metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION).msText()}",
                         )
                     }
                 }
