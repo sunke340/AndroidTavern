@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -150,15 +151,15 @@ private fun Modifier.expandForBlur(pad: Int): Modifier = layout { measurable, co
 }
 
 /**
- * 把本帧 layout 出来的**真实**节点尺寸写进 [LiquidEffectCache]（纯字段，不是 state）。
+ * 把本帧 layout 出来的**真实**节点尺寸写进 [LiquidEffectCache]。
  *
- * 为什么不读 `onSizeChanged`：它在 layout 里写 state，要等下一帧重组才生效 ——
- * 形变每帧都在改尺寸，着色器就会永远慢一帧。这里写的字段在**同一个 frame 的 draw 阶段**
- * 就被 [Modifier.graphicsLayer] 读到，SDF 和面板永远同尺寸。
+ * 尺寸本身是普通字段（不让 `onSizeChanged` 那套 state 在形变时把 SDF 拖后一帧）；但**同时**
+ * 会推进一个 `generation` state —— 因为 `graphicsLayer{}` 的块只在元素更新/图层失效时才跑，
+ * 光改布局尺寸它不会醒（见 [LiquidEffectCache.generation]）。
  */
 private fun Modifier.layerSizeInto(cache: LiquidEffectCache): Modifier = layout { measurable, constraints ->
     val placeable = measurable.measure(constraints)
-    cache.layerSize = IntSize(placeable.width, placeable.height)
+    cache.noteLayerSize(IntSize(placeable.width, placeable.height))
     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
 
@@ -170,6 +171,19 @@ private fun Modifier.layerSizeInto(cache: LiquidEffectCache): Modifier = layout 
  */
 private class LiquidEffectCache {
     var layerSize: IntSize = IntSize.Zero
+        private set
+    /**
+     * 尺寸每变一次 +1。
+     *
+     * 为什么需要它：`graphicsLayer{}` 的块**不会**因为"布局尺寸变了"就自己重跑 —— 只有元素
+     * 更新（重组）或图层失效才会。2026-12-01 复验：切后台再回来，页头带被重新量成 98dp，
+     * 但着色器还停在旧尺寸的形状上（亮线画在页头中间）。所以尺寸变化必须写一个 state，
+     * 让 `GlassSurface` 在组合期读到它、重组一次，块才会用新尺寸重建。
+     */
+    private val sizeGeneration = mutableIntStateOf(0)
+    val generation: Int get() = sizeGeneration.intValue
+    private var lastLoggedSize: IntSize = IntSize.Zero
+    private var lastLoggedAt = 0L
     private var builtSize: IntSize = IntSize.Zero
     private var builtShape: Shape? = null
     private var builtSpec: LiquidGlassSpec? = null
@@ -177,7 +191,23 @@ private class LiquidEffectCache {
     private var builtTintAlpha = -1f
     private var builtFace: Color? = null
     private var builtMask = false
+    private var builtGeneration = -1
     private var effect: ComposeRenderEffect? = null
+
+    fun noteLayerSize(size: IntSize) {
+        if (size == layerSize) return
+        layerSize = size
+        sizeGeneration.intValue += 1
+        // 诊断：只记"变化很大"的尺寸（≥64px 且 500ms 内一条），形变与切后台各留一行。
+        val now = System.currentTimeMillis()
+        val jumped = kotlin.math.abs(size.width - lastLoggedSize.width) >= 64 ||
+            kotlin.math.abs(size.height - lastLoggedSize.height) >= 64
+        if (jumped && now - lastLoggedAt >= 500) {
+            lastLoggedSize = size
+            lastLoggedAt = now
+            AppLog.i("glass", "布局尺寸 层=${size.width}x${size.height}")
+        }
+    }
 
     fun effectFor(
         layerSize: IntSize,
@@ -189,13 +219,14 @@ private class LiquidEffectCache {
         faceColor: Color,
         spec: LiquidGlassSpec,
         maskToShape: Boolean,
+        generation: Int,
     ): ComposeRenderEffect? {
         // 逐字段比，不拼 key 对象：这条会在**每次绘制**跑（十几块玻璃 × 120Hz），别在这儿分配。
         // `spec` 用同一性比：`LiquidGlassSpec` 是共享实例，重建 = 该重建着色器。
         if (
             builtSize == layerSize && builtShape == shape && builtSpec === spec &&
             builtTint == tint && builtTintAlpha == tintAlpha && builtFace == faceColor &&
-            builtMask == maskToShape
+            builtMask == maskToShape && builtGeneration == generation
         ) {
             return effect
         }
@@ -206,6 +237,7 @@ private class LiquidEffectCache {
         builtTintAlpha = tintAlpha
         builtFace = faceColor
         builtMask = maskToShape
+        builtGeneration = generation
         effect = buildLiquidGlassEffect(
             nodeSize = layerSize,
             shapeSize = IntSize(layerSize.width - padPx * 2, layerSize.height - padPx * 2),
@@ -316,6 +348,8 @@ fun GlassSurface(
     val spec = liquid
     val liquidOn = glass && frost != null && spec != null && glassSupported && !shaderFailed
     val effectCache = remember { LiquidEffectCache() }
+    // 组合期读它：尺寸一变就重组，`graphicsLayer` 的块才会拿新尺寸重建（见 LiquidEffectCache）。
+    val layerGeneration = effectCache.generation
 
     // 诊断（2026-11-24）：非默认档（页头带 / 弹层）到底有没有跑着色器、参数是多少。
     // 真机没有 logcat，只能靠日志事后区分"改了参数没感觉"和"根本没生效"。
@@ -456,6 +490,7 @@ fun GlassSurface(
                                                 faceColor = surface,
                                                 spec = glassSpec,
                                                 maskToShape = uniformCorners,
+                                                generation = layerGeneration,
                                             )
                                             if (built == null) shaderFailed = true
                                             built
