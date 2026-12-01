@@ -23,7 +23,9 @@
 
 ## 最新包（`apk-m263`）
 
-- tag `apk-m263`（`b4159d0`）。出包后回填 sha256 / `BUILD_ID` / 签名三验。
+- tag `apk-m263`（`b4159d0`）；本地 `artifacts/app-v214-b4159d0.apk`。
+- 15,575,014 字节，`sha256 ab5bfb05…0e7ed9`；`BUILD_ID = b4159d09cb83290fa8e4ef5f679e66ba3d015ed0`
+  （`classes17.dex`）；签名 `55:E0:C6:…:0B:E7`（`verified=true v2=true`）→ 可直接覆盖安装。
 - 修的是"玻璃尺寸变了但 `graphicsLayer` 块没重跑"：尺寸变化推进 `generation` state，
   组合期读它 → 重组 → 块重跑（详见接手卡「切后台」一节）。
 - 修复内容：AGSL 按 SDF 输出预乘 alpha（形状外透明）；`GlassSurface` 在"液态档 + 四角一致"时
