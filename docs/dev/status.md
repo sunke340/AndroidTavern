@@ -11,8 +11,8 @@
 
 | | |
 |---|---|
-| 代码 | HEAD `0d6bf1f`（= `apk-m267`：预热真光栅化 + 自适应预热 + 转场不重录磨砂 + 慢帧探针） |
-| 最新交付 | **`apk-m267`（`0d6bf1f`）**：三验已过（见下），**等真机复验**。回退点 `apk-m264`（`8b39249`）：形变 38–44 帧、两条亮线都修好、首开不瞬移，用户已确认 |
+| 代码 | HEAD `b131bef`（= `apk-m268`：转场进度读进图层块（去掉每帧重组）+ 探针补 GPU/去重） |
+| 最新交付 | **`apk-m268`（`b131bef`）**：三验已过（见下），**等真机复验**。回退点 `apk-m264`（`8b39249`）：形变 38–44 帧、两条亮线都修好、首开不瞬移，用户已确认 |
 | 真机回执 | 12-01 验 `apk-m254`：**#1 收键盘 / #2 输入框字号 / #3 发送钮 通过**；#4 开场白宏替换 / #5 历史裁剪 / #6 新建卡保存 **已修**。<br>#7 菜单形变：`apk-m262` 亮线跟随 **已确认**；`apk-m263` 切后台多一条亮线 **已确认（与菜单无关）**；`apk-m264` 形变回到 38–44 帧 + 首开不瞬移 **用户已确认**。<br>`apk-m266` 只做预热瘦身、`apk-m267` 做转场三处+探针，**都还没回执** |
 | CI | 铁律（文档链接 / UI 词表 / 棘轮 / 不变量）/ 纯 JVM 单测 / debug APK 三 job；`apk-m267` 的 main + tag 两个 run 全绿（前一个提交 `ca84469` 因 FrameMetrics 常量名写错红过一次，已修） |
 | 本机测试 | `tools/test-core.sh` **10 模块 208 条**（`data` 的 4 条本机无 SDK，SKIP，由 CI 跑） |
@@ -21,15 +21,15 @@
 | 夹具 | `fixtures/expected/` **38 份**（`P0-5-macros`、`P1-6-history-trim` 均为原版 1.19.1 实录） |
 | 工具链 | Kotlin 2.1.20 / AGP 8.7.3 / Compose BOM 2024.12.01（=1.7.6）/ minSdk 26 / targetSdk 35 |
 
-## 最新包（`apk-m267`）
+## 最新包（`apk-m268`）
 
-- tag `apk-m267`（`0d6bf1f`）；本地 `artifacts/app-v218-0d6bf1f.apk`。
-- 15,591,402 字节，`sha256 e99352dd…dd56eb`（与 release asset 的 `digest` 一致）；
-  `BUILD_ID = 0d6bf1ff…`（在 `classes17.dex`）；签名 `55:E0:C6:…:0B:E7`（`verified=true v2=true`）。
-- CI：[run 46665228536](https://github.com/sunke340/AndroidTavern/actions/runs/46665228536)（main）与
-  run 46665228581（tag `apk-m267`）都绿。
-- 上一版 `apk-m266`（`4001dc3`，A+B 瘦身）保留同样三验记录：15,575,014 字节、
-  `sha256 60838bb7…f45f93`。
+- tag `apk-m268`（`b131bef`）；本地 `artifacts/app-v219-b131bef.apk`。
+- 15,591,398 字节，`sha256 965dec79…14471`（与 release asset 的 `digest` 一致）；
+  `BUILD_ID = b131bef9…`（在 `classes17.dex`）；签名 `55:E0:C6:…:0B:E7`（`verified=true v2=true`）。
+- CI：[run 46672754307](https://github.com/sunke340/AndroidTavern/actions/runs/46672754307)（main）与
+  run 46672753563（tag `apk-m268`）都绿。
+- 三验记录同时留档：`apk-m267`（`0d6bf1f`）15,591,402 字节 / `sha256 e99352dd…dd56eb`；
+  `apk-m266`（`4001dc3`）15,575,014 字节 / `sha256 60838bb7…f45f93`。
 
 ## 转场掉帧：这一批做了什么、要验什么
 

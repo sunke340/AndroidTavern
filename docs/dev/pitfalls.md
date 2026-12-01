@@ -1596,3 +1596,19 @@ LAYOUT_MEASURE / DRAW / SYNC / COMMAND_ISSUE / SWAP_BUFFERS / TOTAL_DURATION`（
 
 顺带一条流程事实：**失败在出包之前、release 没建成的 tag 可以删了重打**（这次 `apk-m267`
 就是 `git tag -d` + 删远端 tag 再打到修复提交）；只要 release 出现过，就必须换新号。
+
+## 「转场帧数」数的是 UI 线程回调，不是"真的显示了几帧"（2026-12-01，`apk-m267` 量出来的）
+
+`nav 转场 Slide 用时 293ms，帧 35，最长帧 8ms` 看着满帧（120Hz 该 33–35 帧），但用户仍然
+觉得掉帧 —— 因为这个数是用 `withFrameNanos` 的数：**只要 UI 线程有空，vsync 一响就给一次回调**，
+哪怕前面渲染/合成还没画完。真话在 `FrameMetrics` 的 `total`：
+
+- `apk-m267` 转场期间慢帧（唯一的 344 帧）`total` p50 **14.2ms**、p90 21.6ms → 一半帧超过
+  8.3ms 预算；
+- 分项：`ui` 3.8ms（其中 `draw` 0.0、`layout` 0.1 —— **钱在重组**）、`render` 3.2ms、`sync` 0.3ms，
+  剩下 **6.6ms** 不在这些分项里（`GPU_DURATION` 算进 total、不算进 ui/render，所以要单列）。
+
+两条行动：
+1. **动画值不要在组合期读**：`progress.value` 一读，整条转场就是 120 次重组
+   （`apk-m268` 挪进 `graphicsLayer{}` 块，和 m264 的 `generation` 同一条经验）；
+2. 判掉帧只看 `total`，别看"帧数"；`total - ui - render - sync` 大 = 后面（GPU / 呈现）堵。
