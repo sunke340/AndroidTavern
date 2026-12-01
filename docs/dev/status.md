@@ -23,7 +23,10 @@
 
 ## 最新包（`apk-m264`）
 
-- tag `apk-m264`（`8b39249`）。出包后回填 sha256 / `BUILD_ID` / 签名三验。
+- tag `apk-m264`（`8b39249`）；本地 `artifacts/app-v215-8b39249.apk`。
+- 15,575,014 字节，`sha256 673df05f…b1bfa`；`BUILD_ID = 8b392496106a0f30fc997ecb3cfbde915a6062be`
+  （`classes17.dex`，`着色器首建` / `LiquidShaderHandle` 也在里面）；签名 `55:E0:C6:…:0B:E7`
+  （`verified=true v2=true`）→ 可直接覆盖安装。
 - 内容：① `generation` 改在 `graphicsLayer{}` 块里读（不再每帧多一轮重组）；
   ② 每个玻璃面只编译一次 AGSL，之后只 `setFloatUniform`（另包轻量 effect wrapper）。
 - 修的是"玻璃尺寸变了但 `graphicsLayer` 块没重跑"：尺寸变化推进 `generation` state，

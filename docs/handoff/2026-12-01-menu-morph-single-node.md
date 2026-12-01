@@ -113,6 +113,8 @@ state；`GlassSurface` 在**组合期**读它 → 尺寸一变就重组一次 �
   （`LiquidShaderHandle`，API 33 类型仍隔离在 `LiquidGlass.kt`），之后只 `setFloatUniform`，
   再包一层轻量 effect wrapper 让渲染节点取到新 effect。
 - 新增日志 `glass 着色器首建 Xms 面=WxH`（每面一次）：这就是预热里"玻璃那一份"的耗时。
+- 包：`apk-m264`（`8b39249`，sha256 `673df05f…b1bfa`，`BUILD_ID 8b39249…`，签名一致；
+  本地 `artifacts/app-v215-8b39249.apk`）。
 
 **待验**：形变帧数应回到 ~44；首次展开不再有 2mm 跳；日志里看首建耗时。
 
