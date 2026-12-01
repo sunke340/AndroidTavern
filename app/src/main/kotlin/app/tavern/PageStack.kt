@@ -3,6 +3,7 @@ package app.tavern
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -220,7 +221,11 @@ internal fun <S> PageStack(
     }
 
     Box(modifier.fillMaxSize()) {
-        val p = progress.value
+        // ⚠️ **不要在这里读 `progress.value`**（`apk-m268`）：它是每帧都变的动画值，读在组合期
+        // 就是"每条转场 120 次重组"——`content(dest, …)` 那两个页面 lambda 会被重新调用一遍
+        // （真机 `tag=frame` 量到 ui 4ms/帧，其中 draw 0ms、layout 0ms：钱就花在重组上）。
+        // 读在 `graphicsLayer{}` 块里则只更新图层，不重组 —— 和 m264 的 `generation` 同一条经验
+        // （见 pitfalls「尺寸变了不等于图层失效」）。
         // 还没开始转场（目标刚变、效应还没跑，或者第一帧）：**只画原来那页、不做任何变换**。
         // 这一帧的画面与点击前完全一致，所以不会闪；转场从下一帧开始。
         val visible = if (running || warming) pages else listOf(pages.last())
@@ -238,6 +243,8 @@ internal fun <S> PageStack(
                         .zIndex(if (warmOnTop) 2f else if (onTop) 1f else 0f)
                         .graphicsLayer {
                             val w = size.width
+                            // 动画进度**在块里读**：只更新图层，不触发重组（见上面那段注释）。
+                            val p = progress.value
                             // 预热帧按 p=0 摆位：新页停在动画的起点（屏外/透明），旧页保持原样。
                             val q = if (warming) 0f else p
                             if (!running && !(warming && isIncoming)) {
@@ -300,15 +307,19 @@ private const val WarmBudgetMs = 400L
 private const val SlowFrameNs = 9_000_000L
 
 /**
- * 转场慢帧探针（**只读，不改行为**，`apk-m267`）。
+ * 转场慢帧探针（**只读，不改行为**，`apk-m267` 起）。
  *
  * 「最长帧 Xms」只说明有一帧迟到，看不出是谁慢：UI 线程（组合 / 测量 / 绘制命令）还是
- * 渲染线程（光栅化 / 着色器）。`FrameMetrics` 的分项正好能分开，于是"该省哪一边"不用再猜。
+ * 渲染线程 / GPU。`FrameMetrics` 的分项正好能分开，于是"该省哪一边"不用再猜。
  *
  * ⚠️ `FrameMetrics` **没有** `UI_DURATION` / `RENDER_DURATION` 这两个常量（第一版写错、
  * CI 直接 `Unresolved reference`）。官方口径是把分项自己加起来：
  * UI 线程 = 未知延迟 + 输入处理 + 动画 + 测量布局 + 绘制命令；渲染线程 = 命令提交 + 交换缓冲。
- * `sync` 单独打：它是 **UI 线程等渲染线程**的时间，高就说明管子后面（GPU）堵了。
+ * `sync` 单独打（UI 等渲染线程）；`gpu`（API 31+）单列 —— **它不在 ui/render 里，但算进 total**，
+ * 所以 `total` 明显大于 ui+render+sync 时，缺口基本就是 GPU。
+ *
+ * ⚠️ 真机出现过**一次装两遍**（`apk-m267`：每行日志成对出现、数值一模一样），所以用进程级开关
+ * 兜一层：装过一次就不再装。
  *
  * 只记**转场期间**、且总时长 ≥ 9ms 的帧（120Hz 一个 vsync 是 8.3ms）。
  * 真机没有 logcat，所以走 `AppLog`（`tag=frame`）。
@@ -321,35 +332,51 @@ private fun SlowFrameProbe(active: () -> Boolean) {
         if (window == null) {
             AppLog.i("frame", "转场慢帧探针没装上：拿不到 Activity.window")
             onDispose { }
+        } else if (frameProbeInstalled) {
+            onDispose { }
         } else {
+            frameProbeInstalled = true
             val handler = Handler(Looper.getMainLooper())
             val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
                 if (active()) {
                     val total = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
                     if (total >= SlowFrameNs) {
+                        val anim = metrics.getMetric(FrameMetrics.ANIMATION_DURATION)
+                        val layout = metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION)
+                        val draw = metrics.getMetric(FrameMetrics.DRAW_DURATION)
+                        val sync = metrics.getMetric(FrameMetrics.SYNC_DURATION)
                         val ui = metrics.getMetric(FrameMetrics.UNKNOWN_DELAY_DURATION) +
                             metrics.getMetric(FrameMetrics.INPUT_HANDLING_DURATION) +
-                            metrics.getMetric(FrameMetrics.ANIMATION_DURATION) +
-                            metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION) +
-                            metrics.getMetric(FrameMetrics.DRAW_DURATION)
+                            anim + layout + draw
                         val render = metrics.getMetric(FrameMetrics.COMMAND_ISSUE_DURATION) +
                             metrics.getMetric(FrameMetrics.SWAP_BUFFERS_DURATION)
+                        // GPU 从 API 31 才有；它的时间**不在** ui/render 里，但算进 total。
+                        val gpu = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            metrics.getMetric(FrameMetrics.GPU_DURATION)
+                        } else {
+                            0L
+                        }
                         AppLog.i(
                             "frame",
                             "转场慢帧 total=${total.msText()} ui=${ui.msText()} " +
-                                "render=${render.msText()} " +
-                                "sync=${metrics.getMetric(FrameMetrics.SYNC_DURATION).msText()} " +
-                                "draw=${metrics.getMetric(FrameMetrics.DRAW_DURATION).msText()} " +
-                                "layout=${metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION).msText()}",
+                                "anim=${anim.msText()} draw=${draw.msText()} " +
+                                "layout=${layout.msText()} render=${render.msText()} " +
+                                "sync=${sync.msText()} gpu=${gpu.msText()}",
                         )
                     }
                 }
             }
             window.addOnFrameMetricsAvailableListener(listener, handler)
-            onDispose { window.removeOnFrameMetricsAvailableListener(listener) }
+            onDispose {
+                window.removeOnFrameMetricsAvailableListener(listener)
+                frameProbeInstalled = false
+            }
         }
     }
 }
+
+/** 进程级"探针装过了"开关：真机上出现过重复安装（每行日志成对）。 */
+private var frameProbeInstalled = false
 
 private fun Long.msText(): String = String.format(java.util.Locale.US, "%.1f", this / 1_000_000.0)
 
