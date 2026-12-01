@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.toIntSize
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import app.tavern.data.log.AppLog
