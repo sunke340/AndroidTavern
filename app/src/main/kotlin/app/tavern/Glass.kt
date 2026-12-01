@@ -164,26 +164,35 @@ private fun Modifier.layerSizeInto(cache: LiquidEffectCache): Modifier = layout 
 }
 
 /**
- * 着色器几何的缓存：**尺寸变了才重建**（形变每帧都会变，静止时一次都不建）。
+ * 着色器几何的缓存：**一个玻璃面只编译一次 AGSL，之后只改 uniform**。
  *
- * 键里必须含 `shape` / `tint` / `spec`：形变期间圆角与面浓度也在变，
- * 只按尺寸缓存会让它们慢一帧。
+ * 以前是"尺寸变了就 `new RuntimeShader`"——形变每帧都变，等于每帧让驱动重编译一遍，
+ * 首次展开（还没缓存）那几帧明显超预算，观感就是"变形过程中左右瞬移"（2026-12-01 真机）。
  */
 private class LiquidEffectCache {
     var layerSize: IntSize = IntSize.Zero
         private set
+
     /**
-     * 尺寸每变一次 +1。
+     * 尺寸每变一次 +1。只在 `graphicsLayer{}` 的块里读它 —— 块内读状态按 Compose 的约定
+     * **只让图层重画**（不重组、不重新测量）。
      *
-     * 为什么需要它：`graphicsLayer{}` 的块**不会**因为"布局尺寸变了"就自己重跑 —— 只有元素
-     * 更新（重组）或图层失效才会。2026-12-01 复验：切后台再回来，页头带被重新量成 98dp，
-     * 但着色器还停在旧尺寸的形状上（亮线画在页头中间）。所以尺寸变化必须写一个 state，
-     * 让 `GlassSurface` 在组合期读到它、重组一次，块才会用新尺寸重建。
+     * 为什么需要它：块**不会**因为"布局尺寸变了"自己重跑（只有元素更新/图层失效才跑）。
+     * 切后台回来时页头带被重新量成 98dp，但 `GlassSurface` 的参数一个没变、组合被跳过 →
+     * 着色器停在 56dp 的形状上（亮线画在页头中间）。有了这代 state，尺寸一变图层就重画、
+     * 块重跑、uniform 更新到新尺寸；形变期间也不会多出一轮组合。
      */
     private val sizeGeneration = mutableIntStateOf(0)
     val generation: Int get() = sizeGeneration.intValue
+
     private var lastLoggedSize: IntSize = IntSize.Zero
     private var lastLoggedAt = 0L
+
+    private var handle: LiquidShaderHandle? = null
+    private var failed = false
+    private var effect: ComposeRenderEffect? = null
+
+    // 上次写进 uniform 的那组值：没变就不重复写。
     private var builtSize: IntSize = IntSize.Zero
     private var builtShape: Shape? = null
     private var builtSpec: LiquidGlassSpec? = null
@@ -192,7 +201,6 @@ private class LiquidEffectCache {
     private var builtFace: Color? = null
     private var builtMask = false
     private var builtGeneration = -1
-    private var effect: ComposeRenderEffect? = null
 
     fun noteLayerSize(size: IntSize) {
         if (size == layerSize) return
@@ -221,24 +229,35 @@ private class LiquidEffectCache {
         maskToShape: Boolean,
         generation: Int,
     ): ComposeRenderEffect? {
+        if (failed) return null
         // 逐字段比，不拼 key 对象：这条会在**每次绘制**跑（十几块玻璃 × 120Hz），别在这儿分配。
-        // `spec` 用同一性比：`LiquidGlassSpec` 是共享实例，重建 = 该重建着色器。
+        // `spec` 用同一性比：`LiquidGlassSpec` 是共享实例，换了就是换了材质。
         if (
-            builtSize == layerSize && builtShape == shape && builtSpec === spec &&
-            builtTint == tint && builtTintAlpha == tintAlpha && builtFace == faceColor &&
-            builtMask == maskToShape && builtGeneration == generation
+            builtGeneration == generation && builtSize == layerSize && builtShape == shape &&
+            builtSpec === spec && builtTint == tint && builtTintAlpha == tintAlpha &&
+            builtFace == faceColor && builtMask == maskToShape
         ) {
             return effect
         }
-        builtSize = layerSize
-        builtShape = shape
-        builtSpec = spec
-        builtTint = tint
-        builtTintAlpha = tintAlpha
-        builtFace = faceColor
-        builtMask = maskToShape
-        builtGeneration = generation
-        effect = buildLiquidGlassEffect(
+        if (layerSize.width <= 0 || layerSize.height <= 0) return null
+
+        var shader = handle
+        if (shader == null) {
+            val started = System.nanoTime()
+            shader = createLiquidShaderHandle() ?: run {
+                failed = true
+                return null
+            }
+            handle = shader
+            // 首建耗时：真机"第一次展开卡一下"就是它（正常 1–3ms；冷启动可能几十 ms）
+            AppLog.i(
+                "glass",
+                "着色器首建 ${(System.nanoTime() - started) / 1_000_000}ms " +
+                    "面=${layerSize.width}x${layerSize.height}",
+            )
+        }
+        applyLiquidGlassUniforms(
+            handle = shader,
             nodeSize = layerSize,
             shapeSize = IntSize(layerSize.width - padPx * 2, layerSize.height - padPx * 2),
             shape = shape,
@@ -249,6 +268,16 @@ private class LiquidEffectCache {
             spec = spec,
             maskToShape = maskToShape,
         )
+        // 换一个轻量 wrapper：保证渲染节点这次取到新 effect（着色器本体不重建）。
+        effect = liquidGlassEffect(shader)
+        builtGeneration = generation
+        builtSize = layerSize
+        builtShape = shape
+        builtSpec = spec
+        builtTint = tint
+        builtTintAlpha = tintAlpha
+        builtFace = faceColor
+        builtMask = maskToShape
         return effect
     }
 }
@@ -348,8 +377,6 @@ fun GlassSurface(
     val spec = liquid
     val liquidOn = glass && frost != null && spec != null && glassSupported && !shaderFailed
     val effectCache = remember { LiquidEffectCache() }
-    // 组合期读它：尺寸一变就重组，`graphicsLayer` 的块才会拿新尺寸重建（见 LiquidEffectCache）。
-    val layerGeneration = effectCache.generation
 
     // 诊断（2026-11-24）：非默认档（页头带 / 弹层）到底有没有跑着色器、参数是多少。
     // 真机没有 logcat，只能靠日志事后区分"改了参数没感觉"和"根本没生效"。
@@ -475,6 +502,9 @@ fun GlassSurface(
                                     // 本帧 layout 的真实尺寸（面板 + 每边 pad）；draw 期读它建 SDF
                                     .layerSizeInto(effectCache)
                                     .graphicsLayer {
+                                        // 在块里读尺寸代数：尺寸一变换就**只重画这一图层**（不重组），
+                                        // 块才会拿新尺寸更新 uniform —— 见 LiquidEffectCache.generation。
+                                        val generation = effectCache.generation
                                         val layer = effectCache.layerSize
                                         val glassSpec = spec
                                         renderEffect = if (layer.width <= 0 || glassSpec == null) {
@@ -490,7 +520,7 @@ fun GlassSurface(
                                                 faceColor = surface,
                                                 spec = glassSpec,
                                                 maskToShape = uniformCorners,
-                                                generation = layerGeneration,
+                                                generation = generation,
                                             )
                                             if (built == null) shaderFailed = true
                                             built

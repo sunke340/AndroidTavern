@@ -249,13 +249,39 @@ half4 main(float2 fragCoord) {
 """
 
 /**
- * 建一个"把节点自己的绘制内容当底片"的折射效果。
+ * 一个玻璃面**复用**的 AGSL 着色器。
+ *
+ * `RuntimeShader` 是 API 33 类型：把它包在这个类里（而不是放进 `Glass.kt` 的缓存字段），
+ * 旧系统上这个类根本不会被加载。
+ */
+@SuppressLint("NewApi")
+internal class LiquidShaderHandle internal constructor(internal val shader: RuntimeShader)
+
+/**
+ * 建一个着色器。**每个玻璃面只建一次**。
+ *
+ * 为什么不像原来那样每帧 `new RuntimeShader`：形变每帧尺寸都在变，新实例会让驱动反复编译
+ * 这段 AGSL —— 首次展开（还没缓存）的那几帧明显超预算，观感就是"变形过程中左右瞬移"。
+ * 之后只改 uniform 就够了。
+ */
+@SuppressLint("NewApi")
+internal fun createLiquidShaderHandle(): LiquidShaderHandle? {
+    if (!glassSupported) return null
+    return runCatching { LiquidShaderHandle(RuntimeShader(LIQUID_AGSL)) }
+        // 真机没 logcat：着色器编译失败必须留痕，否则只会看到"按钮没效果"
+        .onFailure { AppLog.e("glass", "液态玻璃着色器失败（退回描边样式）", it) }
+        .getOrNull()
+}
+
+/**
+ * 把当前几何/材质写进已建好的着色器。
  *
  * @param nodeSize 节点尺寸（**含**模糊需要的每边外扩 [padPx]）
  * @param shapeSize 形状尺寸（不含外扩）——SDF 按它算，坐标原点是节点中心
  */
-@SuppressLint("NewApi") // 调用点由 [glassSupported] 把关，低于 33 这里直接返回 null
-internal fun buildLiquidGlassEffect(
+@SuppressLint("NewApi")
+internal fun applyLiquidGlassUniforms(
+    handle: LiquidShaderHandle,
     nodeSize: IntSize,
     shapeSize: IntSize,
     shape: Shape,
@@ -267,44 +293,32 @@ internal fun buildLiquidGlassEffect(
     spec: LiquidGlassSpec,
     /** true = 形状由 SDF 的 alpha 定义（四角一致时才允许）；false = 形状交给祖先 clip。 */
     maskToShape: Boolean,
-): ComposeRenderEffect? {
-    if (!glassSupported) return null
-    if (nodeSize.width <= 0 || nodeSize.height <= 0) return null
-    return runCatching {
-        // AGSL 编译是**同步**的：每个新的玻璃面第一次出现都要付这笔钱（真机常见几十 ms）。
-        // 记下来是为了区分"页面转场卡"到底是列表重活还是着色器编译（用户 2026-11-24 报的开书卡顿）。
-        val buildStarted = System.nanoTime()
-        val shader = RuntimeShader(LIQUID_AGSL)
-        shader.setFloatUniform("uNodeSize", nodeSize.width.toFloat(), nodeSize.height.toFloat())
-        shader.setFloatUniform("uShapeSize", shapeSize.width.toFloat(), shapeSize.height.toFloat())
-        shader.setFloatUniform("uRadius", cornerRadiusOf(shape, shapeSize, density))
-        shader.setFloatUniform("uEdge", spec.edgeDp * density.density)
-        shader.setFloatUniform("uRefraction", spec.refraction)
-        shader.setFloatUniform("uDispersion", spec.dispersion)
-        shader.setFloatUniform("uSpecular", spec.specular)
-        shader.setFloatUniform("uFaceWhite", spec.faceWhite)
-        shader.setFloatUniform("uInnerShadow", spec.innerShadow)
-        shader.setFloatUniform("uRimWidth", spec.rimWidthDp * density.density)
-        shader.setFloatUniform("uRimAlpha", spec.rimAlpha)
-        shader.setFloatUniform("uSideShadow", spec.sideShadow)
-        // 侧阴影从边界往里化开的距离：比折射带略窄，只贴边一圈（2026-11-23 用户："左右两侧阴影太大"）
-        shader.setFloatUniform("uSideWidth", spec.edgeDp * 1.0f * density.density)
-        shader.setFloatUniform("uFaceColor", faceColor.red, faceColor.green, faceColor.blue)
-        shader.setFloatUniform("uRimMode", if (spec.rimBottomOnly) 1f else 0f)
-        shader.setFloatUniform("uTint", tint.red, tint.green, tint.blue, tintAlpha)
-        shader.setFloatUniform("uMask", if (maskToShape) 1f else 0f)
-        val effect = RenderEffect.createRuntimeShaderEffect(shader, "uContent").asComposeRenderEffect()
-        val buildMs = (System.nanoTime() - buildStarted) / 1_000_000
-        // 只记"慢"的：正常应该 1–2ms，超过 8ms 才值得看
-        if (buildMs >= 8) {
-            AppLog.i("glass", "着色器编译 ${buildMs}ms（面 ${nodeSize.width}x${nodeSize.height}）")
-        }
-        effect
-    }.onFailure {
-        // 真机没 logcat：着色器编译失败必须留痕，否则只会看到"按钮没效果"
-        AppLog.e("glass", "液态玻璃着色器失败（退回描边样式）", it)
-    }.getOrNull()
+) {
+    val shader = handle.shader
+    shader.setFloatUniform("uNodeSize", nodeSize.width.toFloat(), nodeSize.height.toFloat())
+    shader.setFloatUniform("uShapeSize", shapeSize.width.toFloat(), shapeSize.height.toFloat())
+    shader.setFloatUniform("uRadius", cornerRadiusOf(shape, shapeSize, density))
+    shader.setFloatUniform("uEdge", spec.edgeDp * density.density)
+    shader.setFloatUniform("uRefraction", spec.refraction)
+    shader.setFloatUniform("uDispersion", spec.dispersion)
+    shader.setFloatUniform("uSpecular", spec.specular)
+    shader.setFloatUniform("uFaceWhite", spec.faceWhite)
+    shader.setFloatUniform("uInnerShadow", spec.innerShadow)
+    shader.setFloatUniform("uRimWidth", spec.rimWidthDp * density.density)
+    shader.setFloatUniform("uRimAlpha", spec.rimAlpha)
+    shader.setFloatUniform("uSideShadow", spec.sideShadow)
+    // 侧阴影从边界往里化开的距离：比折射带略窄，只贴边一圈（2026-11-23 用户："左右两侧阴影太大"）
+    shader.setFloatUniform("uSideWidth", spec.edgeDp * 1.0f * density.density)
+    shader.setFloatUniform("uFaceColor", faceColor.red, faceColor.green, faceColor.blue)
+    shader.setFloatUniform("uRimMode", if (spec.rimBottomOnly) 1f else 0f)
+    shader.setFloatUniform("uTint", tint.red, tint.green, tint.blue, tintAlpha)
+    shader.setFloatUniform("uMask", if (maskToShape) 1f else 0f)
 }
+
+/** 用同一个着色器包一层新的 effect（很轻；着色器本体不重建）。 */
+@SuppressLint("NewApi")
+internal fun liquidGlassEffect(handle: LiquidShaderHandle): ComposeRenderEffect =
+    RenderEffect.createRuntimeShaderEffect(handle.shader, "uContent").asComposeRenderEffect()
 
 /** 形状在当前尺寸下的圆角半径；非圆角形状返回 0（SDF 会退化成矩形）。 */
 private fun cornerRadiusOf(shape: Shape, size: IntSize, density: Density): Float {
