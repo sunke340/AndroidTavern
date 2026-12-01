@@ -147,9 +147,6 @@ fun CapsuleMorphHost(
     val density = LocalDensity.current
     val origin = contentOrigin()
 
-    // 玻璃模糊外扩的像素值（诊断日志要用，也决定"上层"比面板大多少）
-    val padPx = with(density) { GlassBlur.roundToPx() }
-
     // 起点 = 页头那个空槽本身（布局尺寸，不含按压缩放 —— 缩放挂在 GlassSurface 自己的节点上）。
     val startLeft = anchor.left - origin.x
     val startTop = anchor.top - origin.y
@@ -199,32 +196,8 @@ fun CapsuleMorphHost(
                 frames[0] += 1
             }
         }
-        // TODO(诊断包 apk-m261)：每 8 帧打一行宿主几何，和 `glass 布局尺寸 / 着色器重建`
-        // 对齐时间轴，好判断"着色器有没有跟着面板长"。下一版删掉。
-        val probe = launch {
-            var n = 0
-            while (true) {
-                withFrameNanos { }
-                n += 1
-                val q = p.value
-                if (n % 8 == 1 || q >= 0.999f) {
-                    val l = startLeft + (targetLeft - startLeft) * q
-                    val tp = startTop + (targetTop - startTop) * q
-                    val ww = startW + (targetW - startW) * q
-                    val hh = startH + (targetH - startH) * q
-                    AppLog.i(
-                        "ui",
-                        "胶囊菜单 诊断 帧=$n p=$q 节点=(${l.roundToInt()},${tp.roundToInt()} " +
-                            "${ww.roundToInt()}x${hh.roundToInt()}) 上层=${ww.roundToInt() + padPx * 2}" +
-                            "x${hh.roundToInt() + padPx * 2}",
-                    )
-                }
-                if (q >= 0.999f) break
-            }
-        }
         p.animateTo(target, spec)
         ticker.cancel()
-        probe.cancel()
         val elapsed = System.currentTimeMillis() - started
         if (opening) {
             AppLog.i("ui", "胶囊菜单形变 完成 帧=${frames[0]} 实耗=${elapsed}ms")

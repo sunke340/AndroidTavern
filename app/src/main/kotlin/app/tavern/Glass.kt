@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 // 别名和 LiquidGlass.kt 保持一致（那边也用 `ComposeRenderEffect`，避免和 android.graphics 弄混）
 import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
@@ -46,6 +47,7 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -156,7 +158,7 @@ private fun Modifier.expandForBlur(pad: Int): Modifier = layout { measurable, co
  */
 private fun Modifier.layerSizeInto(cache: LiquidEffectCache): Modifier = layout { measurable, constraints ->
     val placeable = measurable.measure(constraints)
-    cache.noteLayerSize(IntSize(placeable.width, placeable.height))
+    cache.layerSize = IntSize(placeable.width, placeable.height)
     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
 
@@ -168,28 +170,14 @@ private fun Modifier.layerSizeInto(cache: LiquidEffectCache): Modifier = layout 
  */
 private class LiquidEffectCache {
     var layerSize: IntSize = IntSize.Zero
-        private set
     private var builtSize: IntSize = IntSize.Zero
     private var builtShape: Shape? = null
     private var builtSpec: LiquidGlassSpec? = null
     private var builtTint: Color? = null
     private var builtTintAlpha = -1f
     private var builtFace: Color? = null
+    private var builtMask = false
     private var effect: ComposeRenderEffect? = null
-    // 诊断包（apk-m261）：分别数"布局尺寸变了几次"和"着色器重建了几次"。
-    // 形变一次约 44 帧：两条计数应当同步增长；若布局在涨而重建只有一两次，
-    // 就说明 `graphicsLayer` 的块没有每帧跑（效果冻结在早期尺寸）。
-    private var sizeUpdates = 0
-    private var rebuilds = 0
-
-    fun noteLayerSize(size: IntSize) {
-        if (size == layerSize) return
-        layerSize = size
-        sizeUpdates += 1
-        if (sizeUpdates % 4 == 1) {
-            AppLog.i("glass", "布局尺寸 #$sizeUpdates 层=${size.width}x${size.height}")
-        }
-    }
 
     fun effectFor(
         layerSize: IntSize,
@@ -200,12 +188,14 @@ private class LiquidEffectCache {
         tintAlpha: Float,
         faceColor: Color,
         spec: LiquidGlassSpec,
+        maskToShape: Boolean,
     ): ComposeRenderEffect? {
         // 逐字段比，不拼 key 对象：这条会在**每次绘制**跑（十几块玻璃 × 120Hz），别在这儿分配。
         // `spec` 用同一性比：`LiquidGlassSpec` 是共享实例，重建 = 该重建着色器。
         if (
             builtSize == layerSize && builtShape == shape && builtSpec === spec &&
-            builtTint == tint && builtTintAlpha == tintAlpha && builtFace == faceColor
+            builtTint == tint && builtTintAlpha == tintAlpha && builtFace == faceColor &&
+            builtMask == maskToShape
         ) {
             return effect
         }
@@ -215,7 +205,7 @@ private class LiquidEffectCache {
         builtTint = tint
         builtTintAlpha = tintAlpha
         builtFace = faceColor
-        val started = System.nanoTime()
+        builtMask = maskToShape
         effect = buildLiquidGlassEffect(
             nodeSize = layerSize,
             shapeSize = IntSize(layerSize.width - padPx * 2, layerSize.height - padPx * 2),
@@ -225,17 +215,8 @@ private class LiquidEffectCache {
             tintAlpha = tintAlpha,
             faceColor = faceColor,
             spec = spec,
+            maskToShape = maskToShape,
         )
-        rebuilds += 1
-        val ms = (System.nanoTime() - started) / 1_000_000
-        // 诊断包：每 2 次重建记一条（形变一轮约 22 行）—— 写日志本身有 I/O，别把 44 帧全记满。
-        if (rebuilds % 2 == 1) {
-            AppLog.i(
-                "glass",
-                "着色器重建 #$rebuilds 层=${layerSize.width}x${layerSize.height} " +
-                    "形状=${layerSize.width - padPx * 2}x${layerSize.height - padPx * 2} 耗时=${ms}ms",
-            )
-        }
         return effect
     }
 }
@@ -423,8 +404,31 @@ fun GlassSurface(
             )
         }
 
-        // 本体：先裁形状，磨砂与底色都画在里面
-        Box(Modifier.matchParentSize().clip(shape)) {
+        // 着色器的 SDF 是**均匀圆角矩形**（只有一个 `uRadius`）。四角一致时，形状交给它自己用
+        // alpha 裁：面板的可见边和高光就成了同一次绘制的结果，不会因渲染管线差一帧而错位
+        // （2026-12-01 真机：左/上贴合、右/下差 2~3mm，正好一帧的增量）。四角不一致的形状
+        // （只圆上两角的弹层/样张）仍交给祖先 clip —— 否则方角会被 SDF 画成圆角。
+        val uniformCorners = remember(shape) {
+            val rr = (shape.createOutline(
+                Size(1000f, 1000f),
+                LayoutDirection.Ltr,
+                density,
+            ) as? Outline.Rounded)?.roundRect
+            rr != null &&
+                rr.topLeftCornerRadius.x == rr.topRightCornerRadius.x &&
+                rr.topLeftCornerRadius.y == rr.topRightCornerRadius.y &&
+                rr.topLeftCornerRadius.x == rr.bottomRightCornerRadius.x &&
+                rr.topLeftCornerRadius.y == rr.bottomRightCornerRadius.y &&
+                rr.topLeftCornerRadius.x == rr.bottomLeftCornerRadius.x &&
+                rr.topLeftCornerRadius.y == rr.bottomLeftCornerRadius.y
+        }
+
+        // 本体：磨砂与底色都画在里面。液态档四角一致时不再套祖先 clip（见上）。
+        Box(
+            Modifier.matchParentSize().then(
+                if (liquidOn && uniformCorners) Modifier else Modifier.clip(shape),
+            ),
+        ) {
             if (glass && frost != null) {
                 Box(
                     Modifier
@@ -451,6 +455,7 @@ fun GlassSurface(
                                                 tintAlpha = fillColor?.alpha ?: 0f,
                                                 faceColor = surface,
                                                 spec = glassSpec,
+                                                maskToShape = uniformCorners,
                                             )
                                             if (built == null) shaderFailed = true
                                             built

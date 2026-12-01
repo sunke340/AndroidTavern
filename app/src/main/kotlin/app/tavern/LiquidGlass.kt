@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import app.tavern.data.log.AppLog
+import kotlin.math.min
 
 /**
  * 玻璃档的系统门槛：**API 33（TIRAMISU）**。
@@ -163,6 +164,8 @@ uniform float  uSideWidth;
 uniform float3 uFaceColor;
 uniform float  uRimMode;
 uniform float4 uTint;
+// 1 = 形状由这段 SDF 定义（形状外 alpha=0）；0 = 交给祖先 clip（四角不一致的形状）。
+uniform float  uMask;
 
 float sdRoundRect(float2 p, float2 hs, float r) {
     float2 q = abs(p) - hs + r;
@@ -235,7 +238,13 @@ half4 main(float2 fragCoord) {
     float inner = smoothstep(0.55, 1.0, t) * band * inside;
     rgb = rgb * (1.0 - uInnerShadow * inner);
 
-    return half4(half3(rgb), 1.0);
+    // **形状由这里定义**：形状外 alpha=0，不再靠祖先 clip 兜。
+    // 这既修掉了"face/tint 铺到形状外"的老债，也让面板的可见边和高光来自同一次绘制 ——
+    // 两者不会再因为渲染管线差一帧而错开（2026-12-01 真机：右/下差 2~3mm）。
+    // 输出按 SkSL 约定是**预乘**的：rgb 要乘 alpha，否则透明区仍会被合成成一块色。
+    // `uMask=0` 时保留 alpha=1，形状仍由祖先 clip 决定（SDF 只支持均匀圆角，方角形状不能交给它）。
+    half a = half(mix(1.0, inside, uMask));
+    return half4(half3(rgb) * a, a);
 }
 """
 
@@ -256,6 +265,8 @@ internal fun buildLiquidGlassEffect(
     /** 玻璃面的底色（跟主题走）：深色模式下必须是深色，写死白会让整块玻璃发灰。 */
     faceColor: Color,
     spec: LiquidGlassSpec,
+    /** true = 形状由 SDF 的 alpha 定义（四角一致时才允许）；false = 形状交给祖先 clip。 */
+    maskToShape: Boolean,
 ): ComposeRenderEffect? {
     if (!glassSupported) return null
     if (nodeSize.width <= 0 || nodeSize.height <= 0) return null
@@ -281,6 +292,7 @@ internal fun buildLiquidGlassEffect(
         shader.setFloatUniform("uFaceColor", faceColor.red, faceColor.green, faceColor.blue)
         shader.setFloatUniform("uRimMode", if (spec.rimBottomOnly) 1f else 0f)
         shader.setFloatUniform("uTint", tint.red, tint.green, tint.blue, tintAlpha)
+        shader.setFloatUniform("uMask", if (maskToShape) 1f else 0f)
         val effect = RenderEffect.createRuntimeShaderEffect(shader, "uContent").asComposeRenderEffect()
         val buildMs = (System.nanoTime() - buildStarted) / 1_000_000
         // 只记"慢"的：正常应该 1–2ms，超过 8ms 才值得看
@@ -301,5 +313,8 @@ private fun cornerRadiusOf(shape: Shape, size: IntSize, density: Density): Float
         androidx.compose.ui.unit.LayoutDirection.Ltr,
         density,
     )
-    return (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius?.x ?: 0f
+    val raw = (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius?.x ?: 0f
+    // 和 Skia 画 rrect 时一样，把半径夹到短边的一半。`Radius.pill`(26dp) 套在 40~44dp 的
+    // 胶囊上时半径大于半高，不夹的话 SDF 的两条直边会往里缩（以前靠祖先 clip 兜住了）。
+    return raw.coerceAtMost(min(size.width, size.height) / 2f)
 }
