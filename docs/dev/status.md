@@ -23,7 +23,9 @@
 
 ## 最新包（`apk-m262`）
 
-- commit `7b2dd6d`；出包后回填 sha256 / `BUILD_ID` / 签名三验（流程见接手卡「回退点」）。
+- tag `apk-m262`（`5e81967`，含 `7b2dd6d` 的修复）；本地 `artifacts/app-v213-5e81967.apk`。
+- 15,575,014 字节，`sha256 4943ccc4…ebda52`；`BUILD_ID = 5e81967dfc3e97241a15e428962281082095fa48`
+  （`classes17.dex`，`uMask` 也在里面）；签名 `55:E0:C6:…:0B:E7`（`verified=true v2=true`）→ 可直接覆盖安装。
 - 修复内容：AGSL 按 SDF 输出预乘 alpha（形状外透明）；`GlassSurface` 在"液态档 + 四角一致"时
   不再套 `clip(shape)`，面板的可见边和高光因此来自同一次绘制；四角不一致的形状仍走 clip
   （`uMask=0`）；`cornerRadiusOf` 把 SDF 半径夹到短边一半（和 Skia 一致）。

@@ -102,7 +102,9 @@
 
 ## 回退点
 
-- **`apk-m260`**（`a86eb72`）＝当前可用基线。
+- **`apk-m262`**（`5e81967`）＝当前包（sha256 `4943ccc4…ebda52`、`BUILD_ID 5e81967…5fa48`、
+  签名一致；本地 `artifacts/app-v213-5e81967.apk`）。
+- **`apk-m260`**（`a86eb72`）＝上一个可用基线。
 - `apk-m259`（`69bea12`）＝单节点形变第一版（着色器慢一帧）。
 - `apk-m258`（`08ed992`）＝去投影版（两节点）。
 - 每包三验：`tools/verify-apk.sh`、sha256、`BUILD_ID`（`classes17.dex` 里 grep 提交 sha）。
