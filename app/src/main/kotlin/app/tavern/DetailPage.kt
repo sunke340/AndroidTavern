@@ -162,6 +162,8 @@ fun GlassDetailScaffold(
     // 聊天页自己的选字手柄另有一层清理，见 ChatScreen 的 selectionEpoch）。
     val focusManager = LocalFocusManager.current
     val pageIsCurrent = LocalPageIsCurrent.current
+    // 绘制阶段才调用它（不要在组合期读值）：转场开始/结束不该引起整页重组
+    val pageAnimating = LocalPageAnimating.current
     LaunchedEffect(pageIsCurrent) {
         if (!pageIsCurrent) focusManager.clearFocus(force = true)
     }
@@ -185,7 +187,10 @@ fun GlassDetailScaffold(
                         // 磨砂素材再按 1/FrostScale 单独录一份 —— 不再"先录整页全屏层再贴回"：
                         // 那一层只喂磨砂，却要每帧一张 14MB 全屏纹理 + 一次全屏回填（m266 去掉）。
                         drawContent()
-                        if (glass) {
+                        // 转场动画期间**不重录**磨砂：滑动时页面内容不变，磨砂录在页面自己的
+                        // 坐标系里，页面平移时底片跟着一起走，采样偏移不变（apk-m267）。
+                        // 省下的是一遍整页内容重绘 —— 转场那 280ms 里每帧都省一次。
+                        if (glass && !pageAnimating()) {
                             // 这里的 lambda 按原始坐标画，1/FrostScale 的缩放由 recordFrostOf 加。
                             // 小层必须是实心的：先铺底色，否则弹层 / 底栏采到透明底片会被染黑。
                             val fullSize = size

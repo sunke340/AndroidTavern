@@ -1,6 +1,13 @@
 package app.tavern
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.view.FrameMetrics
+import android.view.Window
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -20,8 +27,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import app.tavern.data.log.AppLog
@@ -66,6 +74,18 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 val LocalPageIsCurrent = compositionLocalOf { true }
 
+/**
+ * 这一页正在参与转场动画（平移 / 淡化中）。
+ *
+ * 用它来做"只有内容变了才需要"的活：滑动期间页面内容不变，磨砂素材又录在**页面自己的**
+ * 坐标系里（页面平移时玻璃面和底片一起走，采样偏移不变），所以每帧重录纯属浪费（`apk-m267`）。
+ * 静态时照旧每帧重录 —— 那时内容确实会变（滚动、串流）。
+ *
+ * 给的是**函数**而不是 `Boolean`：页面要在**绘制阶段**调用它（`LocalPageAnimating.current()`），
+ * 这样开关翻转只让那一遍绘制失效，不引起整页重组 —— 否则转场起步时正撞上一次大重组。
+ */
+internal val LocalPageAnimating = compositionLocalOf<() -> Boolean> { { false } }
+
 @Composable
 internal fun <S> PageStack(
     target: Destination,
@@ -84,13 +104,19 @@ internal fun <S> PageStack(
     /** 转场动画是否正在跑；false 时只画原来那页（见下面"还没开始转场"那段）。 */
     var running by remember { mutableStateOf(false) }
     /**
-     * 预热帧：新页已经入栈、动画还没开始。这一两帧里只画旧页，新页摆到 p=0 的起跑位
-     * （滑入的屏外 / 减动效的全透明）—— 让新页最贵的第一帧（组合+测量+录图层）落在
-     * 动画**之前**，而不是吃掉动画的前几帧。
+     * 预热帧：新页已经入栈、动画还没开始。这几帧里只画旧页，新页画在**原位、alpha=1/255**
+     * （看不见，但渲染器必须真的光栅化它）—— 让新页最贵的那一帧（组合 + 测量 + 首次光栅化）
+     * 落在动画**之前**，而不是吃掉动画的前几帧。
      */
     var warming by remember { mutableStateOf(false) }
     val progress = remember { Animatable(1f) }
     val latestOnRemoved by rememberUpdatedState(onRemoved)
+
+    // 转场慢帧探针（只读）：把"最长帧"拆成 UI 线程 / 渲染线程两笔钱
+    SlowFrameProbe(active = { running })
+    // 给页面读"现在在不在转场动画里"。`remember` 一个闭包：引用稳定，调用时才读 `running`，
+    // 所以页面在绘制阶段调用它不会引起重组（见 LocalPageAnimating 的文档）。
+    val animatingNow = remember { { running } }
 
     // 每一页"作为当前页时的最后一份状态"。
     //
@@ -118,29 +144,45 @@ internal fun <S> PageStack(
         pages.add(target)
         val animating = mode != NavAnimation.None
         var warmMs = 0L
+        var warmFrames = 0
         if (animating) {
-            // 预热一帧：等**新页自己的第一帧**跑完（组合 + 测量 + 绘制），再开始动画。
+            // 预热：等**新页自己真正画出来**，再开始动画。
             // 不预热的话，新页的首帧（页面越重越久）会把 280ms 的转场吃掉几帧 ——
             // 看起来就是"页面切换丢了几帧动画"（用户 2026-11-24 报）。
-            // 代价是"点下去到动画启动"多约 1 帧，比动画中途卡一下便宜。
+            //
+            // `apk-m267` 两处改动：
+            // ① 预热帧里入场页**画在屏上**（`WarmAlpha`=1/255，看不见），不再"移到屏幕外 / 藏在
+            //    离场页底下"——后两种渲染器可以直接跳过，冷光栅化就留给了动画第一帧（首次进聊天
+            //    24ms 就是这么来的）；
+            // ② 不再固定 2 帧：帧没回到满帧就继续等（上限 6 帧 / 400ms），把冷帧吃在静止期里。
+            //    代价是重页面（聊天页）的静止段会长十几毫秒，换来动画里不掉帧。
             val warmStart = SystemClock.elapsedRealtime()
             var lastFrame = 0L
+            var calmFrames = 0
             warming = true
             try {
-                // 记下走这几帧时**最长的那一帧**：它就是"新页首帧"的真实成本，
-                // 和转场那行的「最长帧」同一把尺子，可以直接对比。
-                repeat(2) {
+                while (true) {
+                    var gap = 0L
                     withFrameNanos { now ->
-                        if (lastFrame != 0L) warmMs = maxOf(warmMs, (now - lastFrame) / 1_000_000)
+                        gap = if (lastFrame == 0L) 0L else (now - lastFrame) / 1_000_000
                         lastFrame = now
                     }
+                    warmFrames += 1
+                    warmMs = maxOf(warmMs, gap)
+                    // 连续两帧都回到满帧才算稳：渲染线程的真绘制晚于 UI 线程一两帧，
+                    // 只等一帧容易"UI 已经闲了、图还没画完"（apk-m267 先按这个规则量）。
+                    calmFrames = if (gap <= WarmCalmGapMs) calmFrames + 1 else 0
+                    val calm = warmFrames >= WarmMinFrames && calmFrames >= 2
+                    val outOfBudget = SystemClock.elapsedRealtime() - warmStart >= WarmBudgetMs
+                    if (calm || warmFrames >= WarmMaxFrames || outOfBudget) break
                 }
             } finally {
                 warming = false
             }
             AppLog.i(
                 "nav",
-                "转场预热 ${mode.name} 新页首帧 ${warmMs}ms（等 ${SystemClock.elapsedRealtime() - warmStart}ms）",
+                "转场预热 ${mode.name} 新页首帧 ${warmMs}ms（${warmFrames} 帧，" +
+                    "等 ${SystemClock.elapsedRealtime() - warmStart}ms）",
             )
         }
         running = animating
@@ -187,10 +229,13 @@ internal fun <S> PageStack(
                 val isIncoming = dest == target
                 // 叠放：进 = 新页在上；返回 = 旧页（深）在上
                 val onTop = if (forward) isIncoming else !isIncoming
+                // 预热帧里入场页要**画在屏上**才不会被渲染器跳过，所以它得在最上层
+                // （返回方向本来是旧页在上，会把它整个盖住）。
+                val warmOnTop = warming && isIncoming
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .zIndex(if (onTop) 1f else 0f)
+                        .zIndex(if (warmOnTop) 2f else if (onTop) 1f else 0f)
                         .graphicsLayer {
                             val w = size.width
                             // 预热帧按 p=0 摆位：新页停在动画的起点（屏外/透明），旧页保持原样。
@@ -199,6 +244,11 @@ internal fun <S> PageStack(
                                 // 没在转场时一律"原样"：位置 0、不透明。
                                 // （不这么写的话，第一帧会拿上一轮残留的 p=1 去算 alpha/位移 → 闪一下空白。）
                                 alpha = 1f
+                                translationX = 0f
+                            } else if (warmOnTop) {
+                                // 预热帧：入场页画在**原位**、alpha=1/255（看不见），
+                                // 但渲染器必须真的把它光栅化一次 —— 这正是"把加载放进静止期"。
+                                alpha = WarmAlpha
                                 translationX = 0f
                             } else if (mode == NavAnimation.Fade) {
                                 // 减动效：只淡化，不位移
@@ -218,6 +268,8 @@ internal fun <S> PageStack(
                     // 当前页用实时状态；离场页用它自己那份快照
                     CompositionLocalProvider(
                         LocalPageIsCurrent provides (dest == target),
+                        // 转场动画期间 = true：页面骨架据此跳过"每帧重录磨砂"（内容在滑动时不变）
+                        LocalPageAnimating provides animatingNow,
                     ) {
                         content(dest, if (dest == target) state else snapshots[dest] ?: state)
                     }
@@ -225,4 +277,72 @@ internal fun <S> PageStack(
             }
         }
     }
+}
+
+// ── 转场预热 / 慢帧探针的参数（apk-m267）──────────────────────────────────────
+
+/** 预热帧里入场页的不透明度：画在屏上，但看不清（1/255 ≈ 0.4%）。 */
+private const val WarmAlpha = 1f / 255f
+
+/** 自适应预热：帧间隔回到这个值以下算"稳了"（120Hz 满帧 8.3ms，留一点余量）。 */
+private const val WarmCalmGapMs = 12L
+
+/** 预热至少等几帧：第一帧是组合，第二帧才是"新页真的被光栅化"那一帧。 */
+private const val WarmMinFrames = 2
+
+/** 预热最多等几帧：某页一直慢时不能把转场无限推迟。 */
+private const val WarmMaxFrames = 6
+
+/** 预热的墙钟上限（从开始预热算）：超了就不再等，宁可让动画承担。 */
+private const val WarmBudgetMs = 400L
+
+/** 慢帧阈值：120Hz 一个 vsync 是 8.3ms，超过 9ms 就一定错过了 vsync。 */
+private const val SlowFrameNs = 9_000_000L
+
+/**
+ * 转场慢帧探针（**只读，不改行为**，`apk-m267`）。
+ *
+ * 「最长帧 Xms」只说明有一帧迟到，看不出是谁慢：UI 线程（组合 / 测量 / 绘制命令）还是
+ * 渲染线程（光栅化 / 着色器）。`FrameMetrics` 把这两个数直接给出来，于是"该省哪一边"
+ * 不用再猜。只记**转场期间**、且任一项 ≥ 9ms 的帧，一次转场最多几十行。
+ *
+ * 真机没有 logcat，所以走 `AppLog`（`tag=frame`）。
+ */
+@Composable
+private fun SlowFrameProbe(active: () -> Boolean) {
+    val view = LocalView.current
+    val window = remember(view) { view.context.findActivity()?.window }
+    DisposableEffect(window) {
+        if (window == null) {
+            AppLog.i("frame", "转场慢帧探针没装上：拿不到 Activity.window")
+            onDispose { }
+        } else {
+            val handler = Handler(Looper.getMainLooper())
+            val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+                if (active()) {
+                    val ui = metrics.getMetric(FrameMetrics.UI_DURATION)
+                    val render = metrics.getMetric(FrameMetrics.RENDER_DURATION)
+                    val total = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
+                    if (ui >= SlowFrameNs || render >= SlowFrameNs || total >= SlowFrameNs) {
+                        AppLog.i(
+                            "frame",
+                            "转场慢帧 ui=${ui.msText()} render=${render.msText()} " +
+                                "total=${total.msText()}",
+                        )
+                    }
+                }
+            }
+            window.addOnFrameMetricsAvailableListener(listener, handler)
+            onDispose { window.removeOnFrameMetricsAvailableListener(listener) }
+        }
+    }
+}
+
+private fun Long.msText(): String = String.format(java.util.Locale.US, "%.1f", this / 1_000_000.0)
+
+/** 从任意 Context 里找到 Activity（Compose 的 `LocalView.context` 常常是包装过的）。 */
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
