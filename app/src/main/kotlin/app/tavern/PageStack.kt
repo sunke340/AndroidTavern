@@ -66,13 +66,6 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 val LocalPageIsCurrent = compositionLocalOf { true }
 
-/**
- * 这一页是不是正处在**转场预热帧**（已经入栈、动画还没开始、整页不可见）。
- *
- * 只给诊断用：预热首帧的真实成本是"组合 + 测量 + 绘制(录图层)"，平时看不到分项。
- */
-internal val LocalPageWarming = compositionLocalOf { false }
-
 @Composable
 internal fun <S> PageStack(
     target: Destination,
@@ -194,24 +187,10 @@ internal fun <S> PageStack(
                 val isIncoming = dest == target
                 // 叠放：进 = 新页在上；返回 = 旧页（深）在上
                 val onTop = if (forward) isIncoming else !isIncoming
-                // TODO(诊断 apk-m265)：把预热首帧拆成"组合 / 测量 / 绘制"三段，量完删掉。
-                val warmProbe = warming && isIncoming
-                val compStartedAt = if (warmProbe) SystemClock.elapsedRealtime() else 0L
-                if (warmProbe) AppLog.i("perf", "预热 组合开始")
                 Box(
                     Modifier
                         .fillMaxSize()
                         .zIndex(if (onTop) 1f else 0f)
-                        .drawWithContent {
-                            val drawStartedAt = SystemClock.elapsedRealtime()
-                            drawContent()
-                            if (warmProbe) {
-                                AppLog.i(
-                                    "perf",
-                                    "预热 页面绘制 ${SystemClock.elapsedRealtime() - drawStartedAt}ms",
-                                )
-                            }
-                        }
                         .graphicsLayer {
                             val w = size.width
                             // 预热帧按 p=0 摆位：新页停在动画的起点（屏外/透明），旧页保持原样。
@@ -239,17 +218,8 @@ internal fun <S> PageStack(
                     // 当前页用实时状态；离场页用它自己那份快照
                     CompositionLocalProvider(
                         LocalPageIsCurrent provides (dest == target),
-                        LocalPageWarming provides warmProbe,
                     ) {
                         content(dest, if (dest == target) state else snapshots[dest] ?: state)
-                    }
-                    if (warmProbe && compStartedAt != 0L) {
-                        SideEffect {
-                            AppLog.i(
-                                "perf",
-                                "预热 组合完 ${SystemClock.elapsedRealtime() - compStartedAt}ms",
-                            )
-                        }
                     }
                 }
             }

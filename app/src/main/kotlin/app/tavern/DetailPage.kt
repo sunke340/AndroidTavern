@@ -1,8 +1,5 @@
 package app.tavern
 
-import android.os.SystemClock
-import app.tavern.data.log.AppLog
-
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -165,8 +162,6 @@ fun GlassDetailScaffold(
     // 离场时统一收掉输入焦点：输入框的光标与选区是**窗口级**元素，不跟页面位移一起走 ——
     // 不收的话页面已经滑走，光标还钉在屏幕上（聊天页先修过，这里是二级页的通用解；
     // 聊天页自己的选字手柄另有一层清理，见 ChatScreen 的 selectionEpoch）。
-    // TODO(诊断 apk-m265)：预热帧里把"录图层 / 贴回+造磨砂"分开计时，量完删掉。
-    val warming = LocalPageWarming.current
     val focusManager = LocalFocusManager.current
     val pageIsCurrent = LocalPageIsCurrent.current
     LaunchedEffect(pageIsCurrent) {
@@ -189,21 +184,12 @@ fun GlassDetailScaffold(
                     .onGloballyPositioned { origin.value = it.positionInWindow() }
                     .drawWithContent {
                         if (glass) {
-                            val recordStartedAt = SystemClock.elapsedRealtime()
                             layer.record(size = size.toIntSize()) {
                                 drawRect(background)
                                 this@drawWithContent.drawContent()
                             }
-                            val recordMs = SystemClock.elapsedRealtime() - recordStartedAt
                             drawLayer(layer)
                             recordFrost(frost, layer, size.toIntSize())
-                            if (warming) {
-                                AppLog.i(
-                                    "perf",
-                                    "预热 录图层 ${recordMs}ms 贴回+磨砂 " +
-                                        "${SystemClock.elapsedRealtime() - recordStartedAt - recordMs}ms",
-                                )
-                            }
                         } else {
                             drawContent()
                         }
