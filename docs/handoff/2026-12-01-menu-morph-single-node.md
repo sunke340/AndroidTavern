@@ -1,6 +1,7 @@
-# 接手卡 · 2026-12-01（三）· 胶囊菜单形变：亮线贴边**已定因并修**（`apk-m262` 待真机复验）
+# 接手卡 · 2026-12-01（三）· 胶囊菜单形变：亮线贴边**已定因并修**（已被下一张取代）
 
-> **本页是最新那份**（上一张 [2026-12-01-menu-glass-artifacts.md](2026-12-01-menu-glass-artifacts.md) 只作历史读）。
+> ⚠️ **本页已被 [2026-12-01-glass-and-prewarm.md](2026-12-01-glass-and-prewarm.md) 取代**，只作历史读
+> （里面的 m262 复验结论仍然有效）。
 > 规则 → [AGENTS.md](../../AGENTS.md) + [app/AGENTS.md](../../app/AGENTS.md)｜
 > 现状 → [status.md](../dev/status.md)｜需求批与回执 → [plan-req-2026-11-30.md](../plan-req-2026-11-30.md)
 

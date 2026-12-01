@@ -4,7 +4,7 @@
 > 历史看 git 提交与 [pitfalls.md](pitfalls.md)，规则看 [AGENTS.md](../../AGENTS.md) 与
 > [app/AGENTS.md](../../app/AGENTS.md)，进度看 [compat-matrix.md](../compat-matrix.md)，
 > 需求批口径与两轮回执看 [plan-req-2026-11-30.md](../plan-req-2026-11-30.md)。
-> **接手先读接手卡 [2026-12-01-menu-morph-single-node.md](../handoff/2026-12-01-menu-morph-single-node.md)**。
+> **接手先读接手卡 [2026-12-01-glass-and-prewarm.md](../handoff/2026-12-01-glass-and-prewarm.md)**。
 > 与 AGENTS.md 冲突时**以 AGENTS.md 为准**；这里不是规范，别当硬性要求引用。
 
 ## 当前基线

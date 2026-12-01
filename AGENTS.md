@@ -6,7 +6,7 @@
 世界书（含三级覆盖）、预设与 prompt_order、人设、作者注、正则均已接上并有夹具；
 `ChatViewModel` 拆分（B0–B5-4）与消息分页（B6）已验收；2026-11-30 需求批 R1–R8
 （上下文长度、世界书/预设编辑、宏、历史裁剪等）已实施、等真机验收。
-接手先看 [接手卡](docs/handoff/2026-12-01-menu-morph-single-node.md)，当前进度见 [docs/dev/status.md](docs/dev/status.md)。
+接手先看 [接手卡](docs/handoff/2026-12-01-glass-and-prewarm.md)，当前进度见 [docs/dev/status.md](docs/dev/status.md)。
 
 ## TL;DR — 违反即改动无效
 
@@ -98,7 +98,7 @@ node tools/fixture/capture.mjs --out fixtures/expected/<ID>.json
 | 夹具怎么录、长什么样 | [docs/dev/fixtures.md](docs/dev/fixtures.md) |
 | 原版已实测的行为（别猜） | [docs/dev/original-behavior.md](docs/dev/original-behavior.md) |
 | 具体怎么跑 / 怎么发 / 怎么救 | [docs/dev/runbook.md](docs/dev/runbook.md) |
-| **接手卡（压缩上下文 / 换人时先读这个）** | [docs/handoff/2026-12-01-menu-morph-single-node.md](docs/handoff/2026-12-01-menu-morph-single-node.md)（**一次交接一份**，新的一律写 `docs/handoff/YYYY-MM-DD-<主题>.md`；内容：正在悬着的事、待验清单、出包循环） |
+| **接手卡（压缩上下文 / 换人时先读这个）** | [docs/handoff/2026-12-01-glass-and-prewarm.md](docs/handoff/2026-12-01-glass-and-prewarm.md)（**一次交接一份**，新的一律写 `docs/handoff/YYYY-MM-DD-<主题>.md`；内容：正在悬着的事、待验清单、出包循环） |
 | **当前状态与下一步** | [docs/dev/status.md](docs/dev/status.md)（**只写现状，每次整篇重写**；不是规则，别当硬性要求引用） |
 | **待决策清单**（长期任务里停下不做的条目；拍板后回填） | [docs/dev/pending-decisions.md](docs/dev/pending-decisions.md) |
 | 可复用资源盘点、目录分层（**2026-11-24 快照**，结论仍有效） | [docs/dev/structure-audit.md](docs/dev/structure-audit.md) |
