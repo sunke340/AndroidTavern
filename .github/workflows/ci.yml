@@ -196,7 +196,12 @@ jobs:
           APKSIGNER=$(ls "$SDK"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
           CERT=""
           if [ -n "$APKSIGNER" ]; then
-            CERT=$("$APKSIGNER" verify --print-certs "$APK" 2>/dev/null | grep -oE '[0-9A-F]{2}(:[0-9A-F]{2}){31}' | head -1)
+            # ⚠️ apksigner 打的是**不带冒号的小写**十六进制，按 `AA:BB:` 去 grep 一条都匹配不上
+            # （`apk-m284` 的回执里签名因此是空的）。先去掉分隔符，再自己加冒号。
+            RAW=$("$APKSIGNER" verify --print-certs "$APK" 2>/dev/null | grep -i "SHA-256 digest" | head -1 | sed 's/.*digest: *//' | tr -d ': \r\n' | tr 'a-f' 'A-F')
+            if [ -n "$RAW" ]; then
+              CERT=$(printf '%s' "$RAW" | sed 's/../&:/g; s/:$//')
+            fi
           fi
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
           echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
@@ -220,7 +225,7 @@ jobs:
             - 构建：${{ steps.probe.outputs.stamp }}
             - 运行：[${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
             - sha256：`${{ steps.receipt.outputs.sha256 }}`
-            - BUILD_ID：`${{ steps.receipt.outputs.build_id }}`
+            - BUILD_ID 所在 dex：`${{ steps.receipt.outputs.build_id }}`
             - 签名：`${{ steps.receipt.outputs.cert }}`
 
       # 回退点：打 apk-* tag 就把它构建出来钉成一个独立 release（资产不会被后续构建覆盖）。
@@ -238,9 +243,8 @@ jobs:
 
             - commit：`${{ github.sha }}`
             - 构建：${{ steps.probe.outputs.stamp }}
-            - 签名：固定，可直接覆盖安装
             - sha256：`${{ steps.receipt.outputs.sha256 }}`
-            - BUILD_ID：`${{ steps.receipt.outputs.build_id }}`
+            - BUILD_ID 所在 dex：`${{ steps.receipt.outputs.build_id }}`
             - 签名：`${{ steps.receipt.outputs.cert }}`
 
       - name: 失败时公开日志
