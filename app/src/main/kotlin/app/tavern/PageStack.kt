@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.os.Trace
 import android.view.FrameMetrics
 import android.view.Window
 import androidx.compose.animation.core.Animatable
@@ -178,6 +179,8 @@ internal fun <S> PageStack(
             var lastFrame = 0L
             var calmFrames = 0
             warming = true
+            // Perfetto 里能直接看到"预热"这一段占了多久（系统跟踪，无需 adb）
+            Trace.beginSection("nav.warm")
             try {
                 while (true) {
                     var gap = 0L
@@ -196,6 +199,7 @@ internal fun <S> PageStack(
                 }
             } finally {
                 warming = false
+                Trace.endSection()
             }
             AppLog.i(
                 "nav",
@@ -230,7 +234,12 @@ internal fun <S> PageStack(
                 )
             }
             // 淡入（减动效）与位移共用同一条时长曲线，保证两档切换时节奏一致
-            progress.animateTo(1f, tween(Motion.Slow, easing = Motion.Decelerate))
+            Trace.beginSection("nav.anim")
+            try {
+                progress.animateTo(1f, tween(Motion.Slow, easing = Motion.Decelerate))
+            } finally {
+                Trace.endSection()
+            }
             running = false
             // 转场结束：屏幕上的"底下那页"换成目标页（旧页随后会被 retainAll 释放）
             shown = target

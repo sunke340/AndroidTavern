@@ -2127,6 +2127,18 @@ private fun BubbleRow(
 ) {
     val palette = LocalTavernPalette.current
     val isUser = message.role == ChatRole.User
+    // 正文 = 正则链 + 内联标记解析 + AnnotatedString 构造。**按内容记住**：
+    // 不记住的话每次重组都重跑一遍（长消息尤其贵，而揭示/转场期间行会反复重组）。
+    // 2026-12-02 用户清单第 11/12 条点名的就是这里。
+    val italicColor = MaterialTheme.colorScheme.primary
+    val bodyText = remember(message.content, displayText, italicColor) {
+        android.os.Trace.beginSection("chat.markup")
+        try {
+            markupText(displayText(message.content), italicColor)
+        } finally {
+            android.os.Trace.endSection()
+        }
+    }
     Row(modifier = modifier.fillMaxWidth()) {
         if (isUser) Spacer(Modifier.weight(0.14f))
         Box(
@@ -2156,7 +2168,7 @@ private fun BubbleRow(
                         // 长按气泡 = 选文字（用户 2026-11-25 第 11 条）：操作都在底下那排按钮里。
                         SelectionContainer {
                             Text(
-                                markupText(displayText(message.content), MaterialTheme.colorScheme.primary),
+                                bodyText,
                                 // 只改字号：行高跟着字号走，气泡自己会跟着长高
                                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = fontSizeSp.sp),
                             )
@@ -2202,7 +2214,9 @@ private fun CardRow(
                 } else {
                     SelectionContainer {
                         Text(
-                            markupText(displayText(message.content), MaterialTheme.colorScheme.primary),
+                            remember(message.content, displayText) {
+                                markupText(displayText(message.content), MaterialTheme.colorScheme.primary)
+                            },
                             style = MaterialTheme.typography.bodyMedium.copy(fontSize = fontSizeSp.sp),
                         )
                     }

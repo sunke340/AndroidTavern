@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import android.os.Trace
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -194,9 +195,14 @@ fun GlassDetailScaffold(
                             // 这里的 lambda 按原始坐标画，1/FrostScale 的缩放由 recordFrostOf 加。
                             // 小层必须是实心的：先铺底色，否则弹层 / 底栏采到透明底片会被染黑。
                             val fullSize = size
-                            recordFrostOf(frost, fullSize.toIntSize()) {
-                                drawRect(background, size = fullSize)
-                                this@drawWithContent.drawContent()
+                            Trace.beginSection("glass.frost")
+                            try {
+                                recordFrostOf(frost, fullSize.toIntSize()) {
+                                    drawRect(background, size = fullSize)
+                                    this@drawWithContent.drawContent()
+                                }
+                            } finally {
+                                Trace.endSection()
                             }
                         }
                     },
