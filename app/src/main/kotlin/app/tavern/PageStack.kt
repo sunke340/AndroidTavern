@@ -401,7 +401,9 @@ internal fun <S> PageStack(
                                 "页面布局 ${labelOf(dest)}${if (isIncoming) "" else "(离场)"} ${ms}ms",
                             )
                         }
-                        placeable
+                        // ⚠️ 不能直接 `return placeable`：`Placeable` **不是** `MeasureResult`
+                        // （第一版这么写，CI 报 `actual type is 'Placeable'`）。原样摆放一遍。
+                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
                     }
                 } else {
                     Modifier
