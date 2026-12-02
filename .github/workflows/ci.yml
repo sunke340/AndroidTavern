@@ -180,6 +180,30 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      # 三验的"公开回执"：把 sha256 / BUILD_ID / 签名指纹写进 release 说明。
+      # 为什么：这台开发机下 release 资产只有十几 KB/s，15MB 要十几分钟 —— 每次出包都
+      # 干等一轮。回执写进 release 说明后，核对只要读一次公开 API。
+      # ⚠️ 这一步骤绝不失败（`set +e` + `exit 0`）：它挂了会把后面的 release 步骤一起 skip。
+      - name: 三验回执
+        id: receipt
+        if: steps.probe.outputs.ready == 'true' && success()
+        run: |
+          set +e
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          SHA256=$(sha256sum "$APK" | cut -d' ' -f1)
+          BUILD_ID=$(python3 -c 'import sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);print(next((n for n in z.namelist() if n.endswith(".dex") and sys.argv[2].encode() in z.read(n)),""))' "$APK" "${GITHUB_SHA:0:7}" 2>/dev/null)
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          APKSIGNER=$(ls "$SDK"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          CERT=""
+          if [ -n "$APKSIGNER" ]; then
+            CERT=$("$APKSIGNER" verify --print-certs "$APK" 2>/dev/null | grep -oE '[0-9A-F]{2}(:[0-9A-F]{2}){31}' | head -1)
+          fi
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
+          echo "cert=$CERT" >> "$GITHUB_OUTPUT"
+          echo "回执 sha256=$SHA256 build_id=$BUILD_ID cert=$CERT"
+          exit 0
+
       # artifact 下载要登录；release 资产公开可下，手机浏览器点一下就能装。
       - name: 公开 APK（apk-latest release）
         if: steps.probe.outputs.ready == 'true' && success() && github.ref == 'refs/heads/main'
@@ -195,6 +219,9 @@ jobs:
             - commit：`${{ github.sha }}`
             - 构建：${{ steps.probe.outputs.stamp }}
             - 运行：[${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
+            - sha256：`${{ steps.receipt.outputs.sha256 }}`
+            - BUILD_ID：`${{ steps.receipt.outputs.build_id }}`
+            - 签名：`${{ steps.receipt.outputs.cert }}`
 
       # 回退点：打 apk-* tag 就把它构建出来钉成一个独立 release（资产不会被后续构建覆盖）。
       # 例：git tag apk-m0 && git push origin apk-m0
@@ -212,6 +239,9 @@ jobs:
             - commit：`${{ github.sha }}`
             - 构建：${{ steps.probe.outputs.stamp }}
             - 签名：固定，可直接覆盖安装
+            - sha256：`${{ steps.receipt.outputs.sha256 }}`
+            - BUILD_ID：`${{ steps.receipt.outputs.build_id }}`
+            - 签名：`${{ steps.receipt.outputs.cert }}`
 
       - name: 失败时公开日志
         if: failure()
