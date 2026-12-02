@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.toIntSize
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.zIndex
 import app.tavern.data.log.AppLog
 import kotlinx.coroutines.launch
@@ -244,16 +245,32 @@ internal fun <S> PageStack(
                 val snapStart = SystemClock.elapsedRealtime()
                 try {
                     // 只让两页各录**一帧**图层（不是每个预热帧都录：m269 预热被顶到 320ms 就是这个）
+                    val recordStart = SystemClock.elapsedRealtime()
                     snapshotting = true
                     withFrameNanos { }
                     snapshotting = false
+                    val recordMs = SystemClock.elapsedRealtime() - recordStart
                     var snapCount = 0
                     var snapConfig = "-"
+                    // `apk-m278`：把这笔钱拆成"读回来"和"传回去"。
+                    // `toImageBitmap()` 是 GPU→CPU 的**同步**读回（`copy(HARDWARE)` 是 CPU→GPU 的上传），
+                    // 两者谁是大头决定怎么省：读回多 → 降分辨率/换 PixelCopy；上传多 → 干脆别转硬件位图。
+                    var softMs = 0L
+                    var hwMs = 0L
                     for (dest in pages.toList()) {
                         val layer = snapshotLayers[dest] ?: continue
                         val bitmap = try {
-                            val soft = layer.toImageBitmap().asAndroidBitmap()
-                            val hw = soft.copy(Bitmap.Config.HARDWARE, false) ?: soft
+                            val softStart = SystemClock.elapsedRealtime()
+                            val soft = traced("nav.snap.soft") {
+                                layer.toImageBitmap().asAndroidBitmap()
+                            }
+                            val softEnd = SystemClock.elapsedRealtime()
+                            val hw = traced("nav.snap.hw") {
+                                soft.copy(Bitmap.Config.HARDWARE, false) ?: soft
+                            }
+                            val hwEnd = SystemClock.elapsedRealtime()
+                            softMs += softEnd - softStart
+                            hwMs += hwEnd - softEnd
                             if (hw !== soft) soft.recycle()
                             if (snapConfig == "-") {
                                 snapConfig = if (hw === soft) "SOFTWARE(回退)" else "HARDWARE"
@@ -269,7 +286,8 @@ internal fun <S> PageStack(
                     AppLog.i(
                         "nav",
                         "转场快照 ${mode.name} 捕捉 ${SystemClock.elapsedRealtime() - snapStart}ms" +
-                            "（$snapCount 张，config=$snapConfig）",
+                            "（$snapCount 张，config=$snapConfig，" +
+                            "录 ${recordMs}ms 读回 ${softMs}ms 上传 ${hwMs}ms）",
                     )
                 } finally {
                     Trace.endSection()
@@ -365,6 +383,29 @@ internal fun <S> PageStack(
                     onTop -> 1f
                     else -> 0f
                 }
+                // 测量耗时打点（`apk-m278`）：**放在最内层**，量的是这一页内容的一整趟测量。
+                //
+                // 为什么不放到最外层：`zIndex` 是父数据修饰符，往链子前面插一个布局节点有可能
+                // 让叠放次序失效 —— 测量包不该带这种风险。
+                // 为什么量 measure 而不只量组合：trace 里 `Compose:recompose` 是
+                // `AndroidOwner:measureAndLayout` 的**子项**，也就是 `LazyColumn` 在测量期做的
+                // 子组合 —— 那 27ms 根本不在"页面函数体"里，只有测量这一段量得到。
+                val measureWatch = if (PageCostWatch) {
+                    Modifier.layout { measurable, constraints ->
+                        val startNs = System.nanoTime()
+                        val placeable = measurable.measure(constraints)
+                        val ms = (System.nanoTime() - startNs) / 1_000_000
+                        if (ms >= PageCostWatchMs) {
+                            AppLog.i(
+                                "frame",
+                                "页面布局 ${labelOf(dest)}${if (isIncoming) "" else "(离场)"} ${ms}ms",
+                            )
+                        }
+                        placeable
+                    }
+                } else {
+                    Modifier
+                }
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -425,15 +466,29 @@ internal fun <S> PageStack(
                                 }
                                 else -> drawContent()
                             }
-                        },
+                        }
+                        .then(measureWatch),
                 ) {
                     // 当前页用实时状态；离场页用它自己那份快照
+                    //
+                    // 组合耗时打点（`apk-m278`，只记 ≥8ms 的）：页面**函数体**这一层花了多久。
+                    // 注意它盖不到列表在测量期做的子组合（那部分在下面的 `measureWatch` 里）。
+                    val composeStartNs = if (PageCostWatch) System.nanoTime() else 0L
                     CompositionLocalProvider(
                         LocalPageIsCurrent provides (dest == target),
                         // 转场动画期间 = true：页面骨架据此跳过"每帧重录磨砂"（内容在滑动时不变）
                         LocalPageAnimating provides animatingNow,
                     ) {
                         content(dest, if (dest == target) state else snapshots[dest] ?: state)
+                    }
+                    if (PageCostWatch) {
+                        val ms = (System.nanoTime() - composeStartNs) / 1_000_000
+                        if (ms >= PageCostWatchMs) {
+                            AppLog.i(
+                                "frame",
+                                "页面组合 ${labelOf(dest)}${if (dest == target) "" else "(离场)"} ${ms}ms",
+                            )
+                        }
                     }
                 }
             }
@@ -460,6 +515,38 @@ private const val WarmBudgetMs = 400L
 
 /** 慢帧阈值：120Hz 一个 vsync 是 8.3ms，超过 9ms 就一定错过了 vsync。 */
 private const val SlowFrameNs = 9_000_000L
+
+/**
+ * 页面成本打点（`apk-m278`，**只写日志，不改行为**）。
+ *
+ * 为什么要它：trace 已经量到 `measureAndLayout` 底下 `Compose:recompose` 最坏 27.3ms，
+ * 但那个总名分不清两件事 —— ①是**哪一页**，②是页面函数体在重组，还是**列表在测量期做子组合**。
+ * 两者的修法完全相反：
+ * - 留下那页（tabs）拿到新状态后重排列表 → 该想办法别让整页跟着一个字段变；
+ * - 离开那页（聊天）在拆：`LocalPageIsCurrent` 翻成 false 会 `clearFocus` + 按 `key(epoch)`
+ *   重建整个消息列表 → 该把这笔挪到转场**之后**（那时屏幕已经滑走，看不见）。
+ *
+ * 所以组合和测量各量一笔：组合量在 `content(...)` 外层，测量量在内容最内层的 `Modifier.layout`。
+ */
+private const val PageCostWatch = true
+
+/** 超过这个时长才记（120Hz 一个 vsync 8.3ms，低于它的不值得占日志版面）。 */
+private const val PageCostWatchMs = 8L
+
+/**
+ * 给一段**同步**代码打 trace 段（Perfetto 里能直接看到这一步花了多久）。
+ *
+ * ⚠️ 不许把 `withFrameNanos` 这类挂起点放进 `block`：`Trace.beginSection` / `endSection`
+ * 要求同一线程上严格配对，跨挂起恢复可能落到别的线程，段落会错乱。
+ */
+private inline fun <T> traced(name: String, block: () -> T): T {
+    Trace.beginSection(name)
+    try {
+        return block()
+    } finally {
+        Trace.endSection()
+    }
+}
 
 /**
  * 转场慢帧探针（**只读，不改行为**，`apk-m267` 起）。

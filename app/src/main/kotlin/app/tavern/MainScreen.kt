@@ -172,8 +172,13 @@ private fun depthOf(destination: Destination): Int = when (destination) {
     is Destination.CardEdit -> 2
 }
 
-/** 日志里的目标名：带页面枚举名，不带卡 id（id 排障没用，还占版面）。 */
-private fun labelOf(destination: Destination): String = when (destination) {
+/**
+ * 日志里的目标名：带页面枚举名，不带卡 id（id 排障没用，还占版面）。
+ *
+ * `internal` 而不是 private：`PageStack` 的组合耗时打点（`apk-m278`）也要用它，
+ * 两边各写一份名字迟早对不上。
+ */
+internal fun labelOf(destination: Destination): String = when (destination) {
     Destination.Tabs -> "tabs"
     Destination.Chat -> "chat"
     is Destination.Settings -> "settings/${destination.page.name}"
