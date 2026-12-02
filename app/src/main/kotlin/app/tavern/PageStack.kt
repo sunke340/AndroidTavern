@@ -204,69 +204,80 @@ internal fun <S> PageStack(
             val warmStart = SystemClock.elapsedRealtime()
             var lastFrame = 0L
             var calmFrames = 0
+            // `warming` 从预热一直保持到**拍完快照**：它同时是"入场页保持 1/255 不可见"的开关。
+            // 拍图那 60–80ms 里如果提前关掉，入场页会以"原样"（alpha=1、位移 0）直接盖上去
+            // —— 真机表现就是"新页闪一下，然后才播转场"（2026-12-02 用户报的就是这个）。
             warming = true
-            // Perfetto 里能直接看到"预热"这一段占了多久（系统跟踪，无需 adb）
-            Trace.beginSection("nav.warm")
             try {
-                while (true) {
-                    var gap = 0L
-                    withFrameNanos { now ->
-                        gap = if (lastFrame == 0L) 0L else (now - lastFrame) / 1_000_000
-                        lastFrame = now
+                // Perfetto 里能直接看到"预热"这一段占了多久（系统跟踪，无需 adb）
+                Trace.beginSection("nav.warm")
+                try {
+                    while (true) {
+                        var gap = 0L
+                        withFrameNanos { now ->
+                            gap = if (lastFrame == 0L) 0L else (now - lastFrame) / 1_000_000
+                            lastFrame = now
+                        }
+                        warmFrames += 1
+                        warmMs = maxOf(warmMs, gap)
+                        // 连续两帧都回到满帧才算稳：渲染线程的真绘制晚于 UI 线程一两帧，
+                        // 只等一帧容易"UI 已经闲了、图还没画完"（apk-m267 先按这个规则量）。
+                        calmFrames = if (gap <= WarmCalmGapMs) calmFrames + 1 else 0
+                        val calm = warmFrames >= WarmMinFrames && calmFrames >= 2
+                        val outOfBudget = SystemClock.elapsedRealtime() - warmStart >= WarmBudgetMs
+                        if (calm || warmFrames >= WarmMaxFrames || outOfBudget) break
                     }
-                    warmFrames += 1
-                    warmMs = maxOf(warmMs, gap)
-                    // 连续两帧都回到满帧才算稳：渲染线程的真绘制晚于 UI 线程一两帧，
-                    // 只等一帧容易"UI 已经闲了、图还没画完"（apk-m267 先按这个规则量）。
-                    calmFrames = if (gap <= WarmCalmGapMs) calmFrames + 1 else 0
-                    val calm = warmFrames >= WarmMinFrames && calmFrames >= 2
-                    val outOfBudget = SystemClock.elapsedRealtime() - warmStart >= WarmBudgetMs
-                    if (calm || warmFrames >= WarmMaxFrames || outOfBudget) break
+                } finally {
+                    Trace.endSection()
+                }
+                AppLog.i(
+                    "nav",
+                    "转场预热 ${mode.name} 新页首帧 ${warmMs}ms（${warmFrames} 帧，" +
+                        "等 ${SystemClock.elapsedRealtime() - warmStart}ms）",
+                )
+                // 拍快照：两页各一张**硬件位图**。
+                // `toImageBitmap()` 给的是软件位图（ARGB_8888），必须再 `copy(HARDWARE)` 落到显存，
+                // 否则动画期间每帧画两次 = 每帧上传 28MB（`apk-m269` 就是这么更卡的）。
+                // 这一笔只在静止期付一次；日志把 config 和耗时都打出来，不靠猜。
+                Trace.beginSection("nav.snapshot")
+                val snapStart = SystemClock.elapsedRealtime()
+                try {
+                    // 只让两页各录**一帧**图层（不是每个预热帧都录：m269 预热被顶到 320ms 就是这个）
+                    snapshotting = true
+                    withFrameNanos { }
+                    snapshotting = false
+                    var snapCount = 0
+                    var snapConfig = "-"
+                    for (dest in pages.toList()) {
+                        val layer = snapshotLayers[dest] ?: continue
+                        val bitmap = try {
+                            val soft = layer.toImageBitmap().asAndroidBitmap()
+                            val hw = soft.copy(Bitmap.Config.HARDWARE, false) ?: soft
+                            if (hw !== soft) soft.recycle()
+                            if (snapConfig == "-") {
+                                snapConfig = if (hw === soft) "SOFTWARE(回退)" else "HARDWARE"
+                            }
+                            hw.asImageBitmap()
+                        } catch (t: Throwable) {
+                            AppLog.e("nav", "转场快照失败 ${t.javaClass.simpleName}", t)
+                            null
+                        } ?: continue
+                        frozenPages[dest] = bitmap
+                        snapCount += 1
+                    }
+                    AppLog.i(
+                        "nav",
+                        "转场快照 ${mode.name} 捕捉 ${SystemClock.elapsedRealtime() - snapStart}ms" +
+                            "（$snapCount 张，config=$snapConfig）",
+                    )
+                } finally {
+                    Trace.endSection()
                 }
             } finally {
+                // 拍完（或中途出错）才放开入场页：之后由 `running` 接管可见性
                 warming = false
-                Trace.endSection()
+                snapshotting = false
             }
-            AppLog.i(
-                "nav",
-                "转场预热 ${mode.name} 新页首帧 ${warmMs}ms（${warmFrames} 帧，" +
-                    "等 ${SystemClock.elapsedRealtime() - warmStart}ms）",
-            )
-            // 拍快照：两页各一张**硬件位图**。
-            // `toImageBitmap()` 给的是软件位图（ARGB_8888），必须再 `copy(HARDWARE)` 落到显存，
-            // 否则动画期间每帧画两次 = 每帧上传 28MB（`apk-m269` 就是这么更卡的）。
-            // 这一笔只在静止期付一次；日志把 config 和耗时都打出来，不靠猜。
-            Trace.beginSection("nav.snapshot")
-            val snapStart = SystemClock.elapsedRealtime()
-            // 只让两页各录**一帧**图层（不是每个预热帧都录：m269 预热被顶到 320ms 就是这个）
-            snapshotting = true
-            withFrameNanos { }
-            snapshotting = false
-            var snapCount = 0
-            var snapConfig = "-"
-            for (dest in pages.toList()) {
-                val layer = snapshotLayers[dest] ?: continue
-                val bitmap = try {
-                    val soft = layer.toImageBitmap().asAndroidBitmap()
-                    val hw = soft.copy(Bitmap.Config.HARDWARE, false) ?: soft
-                    if (hw !== soft) soft.recycle()
-                    if (snapConfig == "-") {
-                        snapConfig = if (hw === soft) "SOFTWARE(回退)" else "HARDWARE"
-                    }
-                    hw.asImageBitmap()
-                } catch (t: Throwable) {
-                    AppLog.e("nav", "转场快照失败 ${t.javaClass.simpleName}", t)
-                    null
-                } ?: continue
-                frozenPages[dest] = bitmap
-                snapCount += 1
-            }
-            Trace.endSection()
-            AppLog.i(
-                "nav",
-                "转场快照 ${mode.name} 捕捉 ${SystemClock.elapsedRealtime() - snapStart}ms" +
-                    "（$snapCount 张，config=$snapConfig）",
-            )
         }
         running = animating
         if (!animating) {
