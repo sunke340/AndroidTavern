@@ -820,17 +820,35 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                         )
                     }
                 }
-                ChatInputBar(
-                    state = state,
-                    viewModel = viewModel,
-                    glass = glassOn,
-                    backdrop = backdrop,
-                    onHeightChanged = { inputBarHeightPx = it },
-                    // 停止时**不**清游标：让"已经收到但还没打出来"的那截用快进刷完
-                    // （用户 2026-11-27：点停止，剩余消息是突然出现的，没有气泡变形动画）。
-                    // 停止之后这一轮就收尾了，游标会在"续打完成"那一刻自己清掉。
-                    onBeforeStop = { catchUpReveal() },
-                )
+                // 输入区单独量一笔（`apk-m281`）：日志里 `页面布局 chat` 有 80–113ms，而气泡
+                // 组合最贵只有 8–9ms —— 那就得先弄清这笔钱是不是在输入框（`BasicTextField` 首建
+                // 牵涉 TextFieldState / 选区管理 / IME 挂载，不便宜）。
+                val inputWatch = if (ChatCostWatch) {
+                    Modifier.layout { measurable, constraints ->
+                        val startNs = System.nanoTime()
+                        val placeable = measurable.measure(constraints)
+                        val ms = (System.nanoTime() - startNs) / 1_000_000
+                        if (ms >= ChatCostWatchMs) {
+                            AppLog.i("frame", "输入区布局 ${ms}ms")
+                        }
+                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                    }
+                } else {
+                    Modifier
+                }
+                Box(Modifier.fillMaxWidth().then(inputWatch)) {
+                    ChatInputBar(
+                        state = state,
+                        viewModel = viewModel,
+                        glass = glassOn,
+                        backdrop = backdrop,
+                        onHeightChanged = { inputBarHeightPx = it },
+                        // 停止时**不**清游标：让"已经收到但还没打出来"的那截用快进刷完
+                        // （用户 2026-11-27：点停止，剩余消息是突然出现的，没有气泡变形动画）。
+                        // 停止之后这一轮就收尾了，游标会在"续打完成"那一刻自己清掉。
+                        onBeforeStop = { catchUpReveal() },
+                    )
+                }
             }
         },
         actions = {
@@ -947,6 +965,15 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
         }
         // 收缩走完、正文换成占位/首字的那一帧，让它**渐显**而不是啪一下出现（用户 2026-11-26 第 2 条）
         val reveal = remember { Animatable(1f) }
+        // 首屏气泡统计（`apk-m281`）：条数 + 组合合计。用来判断"进聊天"那 80–113ms 的测量
+        // 跟气泡条数是不是线性 —— 条数少而总时长高，就说明钱不在气泡上。
+        val bubbleStats = remember { longArrayOf(0L, 0L) }
+        LaunchedEffect(Unit) {
+            delay(900)
+            if (bubbleStats[0] > 0) {
+                AppLog.i("frame", "首屏气泡 ${bubbleStats[0]} 条，组合合计 ${bubbleStats[1]}ms")
+            }
+        }
         val wasCollapsing = remember { mutableStateOf(false) }
         LaunchedEffect(collapseKey, state.isStreaming) {
             if (wasCollapsing.value && collapseKey == null && state.isStreaming) {
@@ -1044,7 +1071,8 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                     items = displayRows.asReversed(),
                     key = { _, row -> row.uiKey },
                 ) { index, row ->
-                    val bubbleStartNs = if (BubbleCostWatch) System.nanoTime() else 0L
+                    val bubbleStartNs = if (ChatCostWatch) System.nanoTime() else 0L
+                    if (ChatCostWatch) bubbleStats[0] += 1
                     val isInflightRow = inflightNow != null && row.uiKey == inflightNow.uiKey
                     val isLastSettled = row.uiKey == state.gen.rows.lastOrNull()?.uiKey
                     // "会话第一条"按 **dbId** 认：窗口第一条在分页之后可能是中间某条
@@ -1302,9 +1330,10 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                     }
                     // 气泡组合耗时打点（`apk-m280`，只写日志）：进聊天那 98–139ms 的测量到底花在
                     // 几条气泡上、跟正文字数是不是线性 —— 看不到这个就只能靠猜。
-                    if (BubbleCostWatch) {
+                    if (ChatCostWatch) {
                         val bubbleMs = (System.nanoTime() - bubbleStartNs) / 1_000_000
-                        if (bubbleMs >= BubbleCostWatchMs) {
+                        bubbleStats[1] += bubbleMs
+                        if (bubbleMs >= ChatCostWatchMs) {
                             AppLog.i(
                                 "frame",
                                 "气泡组合 ${row.uiKey} ${row.content.length}字 ${bubbleMs}ms",
@@ -2591,8 +2620,8 @@ private fun round1(value: Double): String {
 }
 
 
-/** 气泡组合耗时打点（`apk-m280`，只写日志，不改行为）：定位"进聊天"那一百多毫秒里的测量成本。 */
-private const val BubbleCostWatch = true
+/** 聊天页成本打点（`apk-m280` 起，只写日志，不改行为）：定位"进聊天"那 100–200ms 花在哪。 */
+private const val ChatCostWatch = true
 
-/** 单条气泡组合超过这个时长才记（120Hz 一个 vsync 8.3ms）。 */
-private const val BubbleCostWatchMs = 8L
+/** 单项超过这个时长才记（120Hz 一个 vsync 8.3ms）。 */
+private const val ChatCostWatchMs = 8L
