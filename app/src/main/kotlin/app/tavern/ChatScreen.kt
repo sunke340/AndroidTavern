@@ -968,13 +968,15 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
         // 首屏气泡统计（`apk-m281` 起）：条数 + 组合合计 + 布局合计。
         // 用来把"进聊天"那 87–154ms 拆开：组合是 16–40ms（已知），剩下的是不是都在每条气泡的
         // **测量**上（`SelectionContainer` + 长正文排版，每个气泡各一套）。
-        val bubbleStats = remember { longArrayOf(0L, 0L, 0L) }
+        val bubbleStats = remember { longArrayOf(0L, 0L, 0L, 0L, 0L) }
         LaunchedEffect(Unit) {
             delay(900)
             if (bubbleStats[0] > 0) {
                 AppLog.i(
                     "frame",
-                    "首屏气泡 ${bubbleStats[0]} 条，组合合计 ${bubbleStats[1]}ms，布局合计 ${bubbleStats[2]}ms",
+                    "首屏气泡 ${bubbleStats[0]} 条，组合合计 ${bubbleStats[1]}ms" +
+                        "（正文行 ${bubbleStats[3]}ms / 动作行 ${bubbleStats[4]}ms），" +
+                        "布局合计 ${bubbleStats[2]}ms",
                 )
             }
         }
@@ -1275,6 +1277,7 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                             .then(flushTap)
                             .fillMaxWidth(),
                     ) {
+                        val rowStartNs = if (ChatCostWatch) System.nanoTime() else 0L
                         MessageRow(
                             message = ChatMessage(row.role, shownContent),
                             style = state.effectiveMessageStyle,
@@ -1287,6 +1290,7 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                             contentAlpha = contentAlpha,
                             panelModifier = panelProbe.then(panelClamp),
                         )
+                        if (ChatCostWatch) bubbleStats[3] += (System.nanoTime() - rowStartNs) / 1_000_000
                         // 收缩期还要知道占位气泡有多大（H_ph / W_ph）：渲染一份只量不占位的副本
                         //（那一刻气泡里显示的是旧正文，占位不能真的出现）
                         if (collapseOpen && !collapseGrowBack && (placeholderHeight == 0 || placeholderWidth == 0)) {
@@ -1340,6 +1344,7 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                         // 开场白不是"一条回复"，底下不挂动作（用户 2026-11-25 第 7 条）；
                         // 判据用 isGreetingMessage，和"有几条开场白"无关。
                         if (!chromeHidden && !chromeDeferred && !isGreetingMessage) {
+                            val actionsStartNs = if (ChatCostWatch) System.nanoTime() else 0L
                             MessageActionRow(
                                 isUser = !isAssistant,
                                 canRegenerate = isAssistant && isLast,
@@ -1355,6 +1360,9 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                                     if (isAssistant) Alignment.Start else Alignment.End,
                                 ),
                             )
+                            if (ChatCostWatch) {
+                                bubbleStats[4] += (System.nanoTime() - actionsStartNs) / 1_000_000
+                            }
                         }
                     }
                     // 气泡组合耗时打点（`apk-m280`，只写日志）：进聊天那 98–139ms 的测量到底花在
