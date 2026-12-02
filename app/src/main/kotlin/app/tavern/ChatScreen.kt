@@ -1025,6 +1025,23 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
         // 消息节点比视口高得多时，默认算法会把列表挪一小段（用户 2026-11-25 报的"长按一下列表就跳"）。
         // 这里把焦点滚动关掉：这个列表的阅读位置只由三种东西决定 —— 手指滚动、串流跟随、撤回回底。
         CompositionLocalProvider(LocalBringIntoViewSpec provides NoFocusScrollSpec) {
+        // 列表单独量一笔（`apk-m285`）：`页面布局 chat` 116ms，而气泡组合+布局只有 29ms ——
+        // 剩下 87ms 得先弄清是在**列表**里（`SubcomposeLayout` 那套开销），还是在页面其余部分
+        // （骨架 / 页头 / 输入区）。
+        val listWatch = if (ChatCostWatch) {
+            Modifier.layout { measurable, constraints ->
+                val startNs = System.nanoTime()
+                val placeable = measurable.measure(constraints)
+                val ms = (System.nanoTime() - startNs) / 1_000_000
+                if (ms >= ChatCostWatchMs) {
+                    AppLog.i("frame", "列表布局 ${ms}ms")
+                }
+                layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+            }
+        } else {
+            Modifier
+        }
+        Box(Modifier.fillMaxSize().then(listWatch)) {
         LazyColumn(
             reverseLayout = true,
             state = listState,
@@ -1419,6 +1436,7 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                         }
                     }
                 }
+        }
         }
         }
     }
