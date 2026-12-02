@@ -100,6 +100,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -968,17 +969,33 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
         // 首屏气泡统计（`apk-m281` 起）：条数 + 组合合计 + 布局合计。
         // 用来把"进聊天"那 87–154ms 拆开：组合是 16–40ms（已知），剩下的是不是都在每条气泡的
         // **测量**上（`SelectionContainer` + 长正文排版，每个气泡各一套）。
-        val bubbleStats = remember { longArrayOf(0L, 0L, 0L, 0L, 0L) }
-        LaunchedEffect(Unit) {
-            delay(900)
-            if (bubbleStats[0] > 0) {
+        val bubbleStats = remember {
+            // 新的一页：内部两笔也清零
+            innerStats[0] = 0L
+            innerStats[1] = 0L
+            longArrayOf(0L, 0L, 0L, 0L, 0L)
+        }
+        // ⚠️ `apk-m283` 只靠 900ms 延迟落点，结果一条都没打出来：离场页会被 `PageStack`
+        // 扔掉内容（为了杀选字手柄），页面活不到 900ms，协程被取消。现在改成"400ms 或销毁时"。
+        val bubbleFlushed = remember { booleanArrayOf(false) }
+        val flushBubbles = {
+            if (!bubbleFlushed[0] && bubbleStats[0] > 0) {
+                bubbleFlushed[0] = true
                 AppLog.i(
                     "frame",
                     "首屏气泡 ${bubbleStats[0]} 条，组合合计 ${bubbleStats[1]}ms" +
-                        "（正文行 ${bubbleStats[3]}ms / 动作行 ${bubbleStats[4]}ms），" +
+                        "（正文行 ${bubbleStats[3]}ms，其中选字容器 ${innerStats[0]}ms、" +
+                        "markup ${innerStats[1]}ms / 动作行 ${bubbleStats[4]}ms），" +
                         "布局合计 ${bubbleStats[2]}ms",
                 )
             }
+        }
+        LaunchedEffect(Unit) {
+            delay(400)
+            flushBubbles()
+        }
+        DisposableEffect(Unit) {
+            onDispose { flushBubbles() }
         }
         val wasCollapsing = remember { mutableStateOf(false) }
         LaunchedEffect(collapseKey, state.isStreaming) {
@@ -2211,10 +2228,14 @@ private fun BubbleRow(
     val italicColor = MaterialTheme.colorScheme.primary
     val bodyText = remember(message.content, displayText, italicColor) {
         android.os.Trace.beginSection("chat.markup")
+        val markupStartNs = if (ChatCostWatch) System.nanoTime() else 0L
         try {
             markupText(displayText(message.content), italicColor)
         } finally {
             android.os.Trace.endSection()
+            if (ChatCostWatch) {
+                innerStats[1] += (System.nanoTime() - markupStartNs) / 1_000_000
+            }
         }
     }
     Row(modifier = modifier.fillMaxWidth()) {
@@ -2244,12 +2265,16 @@ private fun BubbleRow(
                         PendingLine(kind = pending, fontSizeSp = fontSizeSp, contentAlpha = contentAlpha)
                     } else {
                         // 长按气泡 = 选文字（用户 2026-11-25 第 11 条）：操作都在底下那排按钮里。
+                        val selStartNs = if (ChatCostWatch) System.nanoTime() else 0L
                         SelectionContainer {
                             Text(
                                 bodyText,
                                 // 只改字号：行高跟着字号走，气泡自己会跟着长高
                                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = fontSizeSp.sp),
                             )
+                        }
+                        if (ChatCostWatch) {
+                            innerStats[0] += (System.nanoTime() - selStartNs) / 1_000_000
                         }
                         if (showCursor) StreamingCursor()
                     }
@@ -2656,6 +2681,14 @@ private fun round1(value: Double): String {
     return "${scaled / 10}.${kotlin.math.abs(scaled % 10)}"
 }
 
+
+/**
+ * 正文行内部的两笔（`apk-m284`）：`[0]` = 选字容器（`SelectionContainer`）的组合耗时，
+ * `[1]` = `markupText`（正则链 + 内联标记解析）的耗时。
+ *
+ * 文件级数组而不是参数：同一时刻只有一个聊天页，页面开头清零即可（少改两处函数签名）。
+ */
+private val innerStats = longArrayOf(0L, 0L)
 
 /** 聊天页成本打点（`apk-m280` 起，只写日志，不改行为）：定位"进聊天"那 100–200ms 花在哪。 */
 private const val ChatCostWatch = true
