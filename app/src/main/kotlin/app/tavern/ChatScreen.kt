@@ -2212,10 +2212,12 @@ private fun CardRow(
                 if (pending != null) {
                     PendingLine(kind = pending, fontSizeSp = fontSizeSp)
                 } else {
+                    // 颜色在组合期取一次再当 key：`MaterialTheme` 是 @Composable 读，不能进 remember 的 lambda
+                    val italicColor = MaterialTheme.colorScheme.primary
                     SelectionContainer {
                         Text(
-                            remember(message.content, displayText) {
-                                markupText(displayText(message.content), MaterialTheme.colorScheme.primary)
+                            remember(message.content, displayText, italicColor) {
+                                markupText(displayText(message.content), italicColor)
                             },
                             style = MaterialTheme.typography.bodyMedium.copy(fontSize = fontSizeSp.sp),
                         )
