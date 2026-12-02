@@ -1,6 +1,7 @@
 package app.tavern
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
@@ -32,6 +33,15 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.toIntSize
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
@@ -122,6 +132,20 @@ internal fun <S> PageStack(
      * 都不成立，画面就是空的（2026-12-02 真机：转场时闪一下）。
      */
     var shown by remember { mutableStateOf(target) }
+    /**
+     * 转场快照（`apk-m274`）：预热期把两页各拍一张**硬件位图**，动画期间每帧只贴这两张。
+     *
+     * 为什么：转场每帧的账现在 = UI `traversal` 4.9ms + RT `Drawing` 5.6ms + GPU 完成等待 9.2ms
+     * （trace 实测，玻璃档），全都花在"把两页重新画一遍"上——而滑动期间这两页**一个像素都没变**。
+     * 贴图之后成本与页面内容无关：将来再重的页面、再多玻璃，转场都是两次纹理合成。
+     *
+     * ⚠️ 关键：位图必须转成 `Bitmap.Config.HARDWARE`（显存里的纹理）。`toImageBitmap()` 给的是
+     * 软件位图，直接每帧画 = 每帧上传 28MB —— 那是 `apk-m269` 反而更卡的原因（ui 22.6ms / draw 6ms）。
+     */
+    /** 拍快照那一帧：这一帧两页都录进各自的图层，随后被拍成硬件位图。 */
+    var snapshotting by remember { mutableStateOf(false) }
+    val snapshotLayers = remember { mutableMapOf<Destination, GraphicsLayer>() }
+    val frozenPages = remember { mutableStateMapOf<Destination, ImageBitmap>() }
     val progress = remember { Animatable(1f) }
     val latestOnRemoved by rememberUpdatedState(onRemoved)
 
@@ -157,6 +181,8 @@ internal fun <S> PageStack(
         shown = from
         progress.snapTo(0f)
         running = false
+        // 上一轮的快照作废（本轮要么重新拍、要么走实时绘制）
+        frozenPages.clear()
         // 目标页可能还留在历史里（返回就是这种情况）——先摘掉再压到末尾，
         // 否则同一个 `key(dest)` 会在一层里出现两份（状态会串、Compose 也会报重复 key）。
         pages.remove(target)
@@ -206,6 +232,41 @@ internal fun <S> PageStack(
                 "转场预热 ${mode.name} 新页首帧 ${warmMs}ms（${warmFrames} 帧，" +
                     "等 ${SystemClock.elapsedRealtime() - warmStart}ms）",
             )
+            // 拍快照：两页各一张**硬件位图**。
+            // `toImageBitmap()` 给的是软件位图（ARGB_8888），必须再 `copy(HARDWARE)` 落到显存，
+            // 否则动画期间每帧画两次 = 每帧上传 28MB（`apk-m269` 就是这么更卡的）。
+            // 这一笔只在静止期付一次；日志把 config 和耗时都打出来，不靠猜。
+            Trace.beginSection("nav.snapshot")
+            val snapStart = SystemClock.elapsedRealtime()
+            // 只让两页各录**一帧**图层（不是每个预热帧都录：m269 预热被顶到 320ms 就是这个）
+            snapshotting = true
+            withFrameNanos { }
+            snapshotting = false
+            var snapCount = 0
+            var snapConfig = "-"
+            for (dest in pages.toList()) {
+                val layer = snapshotLayers[dest] ?: continue
+                val bitmap = try {
+                    val soft = layer.toImageBitmap().asAndroidBitmap()
+                    val hw = soft.copy(Bitmap.Config.HARDWARE, false) ?: soft
+                    if (hw !== soft) soft.recycle()
+                    if (snapConfig == "-") {
+                        snapConfig = if (hw === soft) "SOFTWARE(回退)" else "HARDWARE"
+                    }
+                    hw.asImageBitmap()
+                } catch (t: Throwable) {
+                    AppLog.e("nav", "转场快照失败 ${t.javaClass.simpleName}", t)
+                    null
+                } ?: continue
+                frozenPages[dest] = bitmap
+                snapCount += 1
+            }
+            Trace.endSection()
+            AppLog.i(
+                "nav",
+                "转场快照 ${mode.name} 捕捉 ${SystemClock.elapsedRealtime() - snapStart}ms" +
+                    "（$snapCount 张，config=$snapConfig）",
+            )
         }
         running = animating
         if (!animating) {
@@ -243,6 +304,8 @@ internal fun <S> PageStack(
             running = false
             // 转场结束：屏幕上的"底下那页"换成目标页（旧页随后会被 retainAll 释放）
             shown = target
+            // 放掉快照：页面回到实时绘制（滚动、串流、动画照旧）
+            frozenPages.clear()
             // 统计协程要等下一帧才醒；给个上限，避免它卡住转场收尾
             withTimeoutOrNull(500) { stats.join() }
         }
@@ -279,6 +342,9 @@ internal fun <S> PageStack(
                 // （返回方向本来是旧页在上，会把它整个盖住）。
                 val warmOnTop = warming && isIncoming
                 val idle = !running && !warming
+                // 这一页的快照图层：预热帧里把内容录进来，随后拍成硬件位图
+                val snapshotLayer = rememberGraphicsLayer()
+                SideEffect { snapshotLayers[dest] = snapshotLayer }
                 // 空闲时目标页必须在最上层：下面的常驻页虽然不画，命中测试还在
                 // （不自上而下先吃掉事件，就会点到看不见的那一页上）。
                 val depth = when {
@@ -327,7 +393,26 @@ internal fun <S> PageStack(
                             // 平时又不为它花每帧绘制。入场页要等转场真的开始（`running/warming`）
                             // 才画 —— 否则 `target` 刚变、协程还没跑到的那一帧，它会以
                             // "原样"（alpha=1、位移 0）直接盖上去，真机表现就是**闪一下**。
-                            if (dest == shown || (isIncoming && (running || warming))) drawContent()
+                            if (dest != shown && !(isIncoming && (running || warming || snapshotting))) {
+                                return@drawWithContent
+                            }
+                            val frozen = frozenPages[dest]
+                            when {
+                                // 有快照：只贴一张硬件位图（纹理合成，不重画页面）
+                                frozen != null -> drawImage(
+                                    image = frozen,
+                                    dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+                                    filterQuality = FilterQuality.None,
+                                )
+                                // 拍图那一帧：录进自己的图层（同时贴出来），下一帧被拍成位图
+                                snapshotting -> {
+                                    snapshotLayer.record(size = size.toIntSize()) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    drawLayer(snapshotLayer)
+                                }
+                                else -> drawContent()
+                            }
                         },
                 ) {
                     // 当前页用实时状态；离场页用它自己那份快照
