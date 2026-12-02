@@ -965,13 +965,17 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
         }
         // 收缩走完、正文换成占位/首字的那一帧，让它**渐显**而不是啪一下出现（用户 2026-11-26 第 2 条）
         val reveal = remember { Animatable(1f) }
-        // 首屏气泡统计（`apk-m281`）：条数 + 组合合计。用来判断"进聊天"那 80–113ms 的测量
-        // 跟气泡条数是不是线性 —— 条数少而总时长高，就说明钱不在气泡上。
-        val bubbleStats = remember { longArrayOf(0L, 0L) }
+        // 首屏气泡统计（`apk-m281` 起）：条数 + 组合合计 + 布局合计。
+        // 用来把"进聊天"那 87–154ms 拆开：组合是 16–40ms（已知），剩下的是不是都在每条气泡的
+        // **测量**上（`SelectionContainer` + 长正文排版，每个气泡各一套）。
+        val bubbleStats = remember { longArrayOf(0L, 0L, 0L) }
         LaunchedEffect(Unit) {
             delay(900)
             if (bubbleStats[0] > 0) {
-                AppLog.i("frame", "首屏气泡 ${bubbleStats[0]} 条，组合合计 ${bubbleStats[1]}ms")
+                AppLog.i(
+                    "frame",
+                    "首屏气泡 ${bubbleStats[0]} 条，组合合计 ${bubbleStats[1]}ms，布局合计 ${bubbleStats[2]}ms",
+                )
             }
         }
         val wasCollapsing = remember { mutableStateOf(false) }
@@ -1073,6 +1077,25 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                 ) { index, row ->
                     val bubbleStartNs = if (ChatCostWatch) System.nanoTime() else 0L
                     if (ChatCostWatch) bubbleStats[0] += 1
+                    // 每条气泡的**测量**成本（组合之外那一笔）：`页面布局 chat` 87–154ms 减去
+                    // 组合 16–40ms 之后剩下的钱，看是不是落在这里。
+                    val itemMeasureWatch = if (ChatCostWatch) {
+                        Modifier.layout { measurable, constraints ->
+                            val startNs = System.nanoTime()
+                            val placeable = measurable.measure(constraints)
+                            val ms = (System.nanoTime() - startNs) / 1_000_000
+                            bubbleStats[2] += ms
+                            if (ms >= ChatCostWatchMs) {
+                                AppLog.i(
+                                    "frame",
+                                    "气泡布局 ${row.uiKey} ${row.content.length}字 ${ms}ms",
+                                )
+                            }
+                            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                        }
+                    } else {
+                        Modifier
+                    }
                     val isInflightRow = inflightNow != null && row.uiKey == inflightNow.uiKey
                     val isLastSettled = row.uiKey == state.gen.rows.lastOrNull()?.uiKey
                     // "会话第一条"按 **dbId** 认：窗口第一条在分页之后可能是中间某条
@@ -1245,7 +1268,13 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                     } else {
                         Modifier
                     }
-                    Column(modifier = slotProbe.then(itemAnim).then(flushTap).fillMaxWidth()) {
+                    Column(
+                        modifier = slotProbe
+                            .then(itemMeasureWatch)
+                            .then(itemAnim)
+                            .then(flushTap)
+                            .fillMaxWidth(),
+                    ) {
                         MessageRow(
                             message = ChatMessage(row.role, shownContent),
                             style = state.effectiveMessageStyle,
