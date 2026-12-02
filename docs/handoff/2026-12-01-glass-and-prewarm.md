@@ -1,4 +1,6 @@
 # 接手卡 · 2026-12-01（深夜）· 玻璃三条修完；转场三处 + 慢帧探针出了 `apk-m267`，等真机回执
+> ⚠️ **已被取代**：最新那份是 [2026-12-02-transition-snapshot-and-glass.md](2026-12-02-transition-snapshot-and-glass.md)（转场快照落地后的状态）。本页只作历史读。
+
 
 > **本页是最新那份**（上一张 [2026-12-01-menu-morph-single-node.md](2026-12-01-menu-morph-single-node.md) 只作历史读）。
 > 规则 → [AGENTS.md](../../AGENTS.md) + [app/AGENTS.md](../../app/AGENTS.md)｜
