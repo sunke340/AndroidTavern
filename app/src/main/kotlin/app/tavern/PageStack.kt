@@ -147,15 +147,32 @@ internal fun <S> PageStack(
     var snapshotting by remember { mutableStateOf(false) }
     val snapshotLayers = remember { mutableMapOf<Destination, GraphicsLayer>() }
     val frozenPages = remember { mutableStateMapOf<Destination, ImageBitmap>() }
+    /**
+     * 这次转场里"已经拍好快照"的页（`apk-m279`）。
+     *
+     * 拍完之后这些页就只画快照，所以它们自己的内容可以**整棵扔掉**。这一扔同时解决两件事：
+     * ① 选字手柄/工具栏随 `SelectionContainer` 一起销毁（它们是窗口级弹层，不跟页面滑动）；
+     * ② 离场时"重建整棵消息列表"那 29ms（真机 `页面布局 chat(离场) 29ms`，而页面 280ms 后
+     *    本来就被销毁 —— 白建一遍）。
+     *
+     * ⚠️ 必须**拍完之后**才置位，而且只在离场页（不是目标页、也不是根页 tabs）上生效：
+     * 根页要留着，否则返回它时又得整棵重建。
+     */
+    var captured by remember { mutableStateOf<Set<Destination>>(emptySet()) }
     val progress = remember { Animatable(1f) }
     val latestOnRemoved by rememberUpdatedState(onRemoved)
 
     // 慢帧探针（只读）：把"最长帧"拆成 UI 线程 / 渲染 / GPU 三笔钱。
     // `apk-m276` 起**常开**（不再只在转场时记）：滚动、弹层、串流这些场景同样要这份数据。
     SlowFrameProbe(running = { running })
-    // 给页面读"现在在不在转场动画里"。`remember` 一个闭包：引用稳定，调用时才读 `running`，
+    // 给页面读"现在在不在转场动画里"。`remember` 一个闭包：引用稳定，调用时才读，
     // 所以页面在绘制阶段调用它不会引起重组（见 LocalPageAnimating 的文档）。
-    val animatingNow = remember { { running } }
+    //
+    // `apk-m279`：把**拍快照那一帧**也算进来。那一帧两页都要重画进各自的快照图层，
+    // 磨砂再录一遍就等于整页画两遍 —— 真机上那一帧 `draw=42.2ms`，而 `转场快照` 段只记到
+    // "录 11ms"（它只量到等帧，量不到这帧的绘制）。磨砂底片在预热期已经录好、这段时间
+    // 页面内容又不变，所以跳过重录是安全的（转场期间本来就不重录，这是同一逻辑的补漏）。
+    val animatingNow = remember { { running || snapshotting } }
 
     // 每一页"作为当前页时的最后一份状态"。
     //
@@ -185,6 +202,7 @@ internal fun <S> PageStack(
         running = false
         // 上一轮的快照作废（本轮要么重新拍、要么走实时绘制）
         frozenPages.clear()
+        captured = emptySet()
         // 目标页可能还留在历史里（返回就是这种情况）——先摘掉再压到末尾，
         // 否则同一个 `key(dest)` 会在一层里出现两份（状态会串、Compose 也会报重复 key）。
         pages.remove(target)
@@ -258,6 +276,10 @@ internal fun <S> PageStack(
                     var softMs = 0L
                     var hwMs = 0L
                     for (dest in pages.toList()) {
+                        // 只拍**入场页**一张（`apk-m279`）：离场页改用它自己录好的图层，
+                        // 每帧多一次 display list 重放，换掉一半的"读回 + 上传"（真机 31ms）。
+                        // 位图和图层都不降质（图层是按原生分辨率重放），区别只是每帧成本。
+                        if (dest != target) continue
                         val layer = snapshotLayers[dest] ?: continue
                         val bitmap = try {
                             val softStart = SystemClock.elapsedRealtime()
@@ -286,9 +308,12 @@ internal fun <S> PageStack(
                     AppLog.i(
                         "nav",
                         "转场快照 ${mode.name} 捕捉 ${SystemClock.elapsedRealtime() - snapStart}ms" +
-                            "（$snapCount 张，config=$snapConfig，" +
+                            "（$snapCount 张位图，config=$snapConfig，另一页用图层；" +
                             "录 ${recordMs}ms 读回 ${softMs}ms 上传 ${hwMs}ms）",
                     )
+                    // 两页在这一帧都已经录进各自的图层了：从现在起它们只画快照，内容可以扔。
+                    // （位图失败的那页也会走图层，所以按"有没有图层"来算，不按"有没有位图"。）
+                    captured = pages.filter { snapshotLayers[it] != null }.toSet()
                 } finally {
                     Trace.endSection()
                 }
@@ -336,6 +361,7 @@ internal fun <S> PageStack(
             shown = target
             // 放掉快照：页面回到实时绘制（滚动、串流、动画照旧）
             frozenPages.clear()
+            captured = emptySet()
             // 统计协程要等下一帧才醒；给个上限，避免它卡住转场收尾
             withTimeoutOrNull(500) { stats.join() }
         }
@@ -459,6 +485,9 @@ internal fun <S> PageStack(
                                     dstSize = IntSize(size.width.toInt(), size.height.toInt()),
                                     filterQuality = FilterQuality.None,
                                 )
+                                // 没拍位图的那页（离场页）：贴它自己录好的图层。
+                                // 每帧一次 display list 重放，比位图贵一点，但省掉一整张的读回+上传。
+                                captured.contains(dest) -> drawLayer(snapshotLayer)
                                 // 拍图那一帧：录进自己的图层（同时贴出来），下一帧被拍成位图
                                 snapshotting -> {
                                     snapshotLayer.record(size = size.toIntSize()) {
@@ -481,7 +510,15 @@ internal fun <S> PageStack(
                         // 转场动画期间 = true：页面骨架据此跳过"每帧重录磨砂"（内容在滑动时不变）
                         LocalPageAnimating provides animatingNow,
                     ) {
-                        content(dest, if (dest == target) state else snapshots[dest] ?: state)
+                        // 已经拍好快照、而且转场后会被丢掉（不是目标页、也不是常驻的根页）：
+                        // 内容整棵不要了。离场页只画快照，扔掉内容既省掉"重建整棵列表"那 29ms，
+                        // 也让 `SelectionContainer` 随旧组合销毁（选字手柄/工具栏立刻消失）。
+                        val drop = captured.contains(dest) &&
+                            dest != target &&
+                            dest != Destination.Tabs
+                        if (!drop) {
+                            content(dest, if (dest == target) state else snapshots[dest] ?: state)
+                        }
                     }
                     if (PageCostWatch) {
                         val ms = (System.nanoTime() - composeStartNs) / 1_000_000
@@ -551,7 +588,7 @@ private inline fun <T> traced(name: String, block: () -> T): T {
 }
 
 /**
- * 转场慢帧探针（**只读，不改行为**，`apk-m267` 起）。
+ * 慢帧探针（**只读，不改行为**，`apk-m267` 起；`apk-m279` 改成聚合输出）。
  *
  * 「最长帧 Xms」只说明有一帧迟到，看不出是谁慢：UI 线程（组合 / 测量 / 绘制命令）还是
  * 渲染线程 / GPU。`FrameMetrics` 的分项正好能分开，于是"该省哪一边"不用再猜。
@@ -559,14 +596,16 @@ private inline fun <T> traced(name: String, block: () -> T): T {
  * ⚠️ `FrameMetrics` **没有** `UI_DURATION` / `RENDER_DURATION` 这两个常量（第一版写错、
  * CI 直接 `Unresolved reference`）。官方口径是把分项自己加起来：
  * UI 线程 = 未知延迟 + 输入处理 + 动画 + 测量布局 + 绘制命令；渲染线程 = 命令提交 + 交换缓冲。
- * `sync` 单独打（UI 等渲染线程）；`gpu`（API 31+）单列 —— **它不在 ui/render 里，但算进 total**，
- * 所以 `total` 明显大于 ui+render+sync 时，缺口基本就是 GPU。
+ * `gpu`（API 31+）单列 —— **它不在 ui/render 里，但算进 total**。
  *
- * ⚠️ 真机出现过**一次装两遍**（`apk-m267`：每行日志成对出现、数值一模一样），所以用进程级开关
- * 兜一层：装过一次就不再装。
+ * ⚠️ 两个坑（2026-12-02 从真机日志里数出来的）：
+ * 1. **会装两遍**：`apk-m267` 起用进程级开关兜，可 `onDispose` 会把开关重置，于是真机上
+ *    每帧被记两条（778 行慢帧里 361 组是重复），800 条的环一半喂了重复。现在改成
+ *    "先摘掉上一份再装"（记住 window + listener），不依赖那个开关。
+ * 2. **一条一帧太费**：滚动时每 8ms 就是一条，800 条只够装 8 秒（用户 2026-12-02 就是因此
+ *    丢了"进聊天"那几次）。现在按 2 秒窗口聚合成一行，转场与非转场分开。
  *
- * 只记**转场期间**、且总时长 ≥ 9ms 的帧（120Hz 一个 vsync 是 8.3ms）。
- * 真机没有 logcat，所以走 `AppLog`（`tag=frame`）。
+ * 只统计总时长 ≥ 9ms 的帧（120Hz 一个 vsync 是 8.3ms）。真机没有 logcat，走 `AppLog`（`tag=frame`）。
  */
 @Composable
 private fun SlowFrameProbe(running: () -> Boolean) {
@@ -575,51 +614,114 @@ private fun SlowFrameProbe(running: () -> Boolean) {
     DisposableEffect(window) {
         if (window == null) {
             AppLog.i("frame", "转场慢帧探针没装上：拿不到 Activity.window")
-            onDispose { }
-        } else if (frameProbeInstalled) {
-            onDispose { }
-        } else {
-            frameProbeInstalled = true
-            val handler = Handler(Looper.getMainLooper())
-            val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
-                val total = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
-                if (total >= SlowFrameNs) {
-                    val anim = metrics.getMetric(FrameMetrics.ANIMATION_DURATION)
-                    val layout = metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION)
-                    val draw = metrics.getMetric(FrameMetrics.DRAW_DURATION)
-                    val sync = metrics.getMetric(FrameMetrics.SYNC_DURATION)
-                    val ui = metrics.getMetric(FrameMetrics.UNKNOWN_DELAY_DURATION) +
-                        metrics.getMetric(FrameMetrics.INPUT_HANDLING_DURATION) +
-                        anim + layout + draw
-                    val render = metrics.getMetric(FrameMetrics.COMMAND_ISSUE_DURATION) +
-                        metrics.getMetric(FrameMetrics.SWAP_BUFFERS_DURATION)
-                    // GPU 从 API 31 才有；它的时间**不在** ui/render 里，但算进 total。
-                    val gpu = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        metrics.getMetric(FrameMetrics.GPU_DURATION)
-                    } else {
-                        0L
-                    }
-                    AppLog.i(
-                        "frame",
-                        "慢帧 ${if (running()) "转场" else "非转场"} " +
-                            "total=${total.msText()} ui=${ui.msText()} " +
-                            "anim=${anim.msText()} draw=${draw.msText()} " +
-                            "layout=${layout.msText()} render=${render.msText()} " +
-                            "sync=${sync.msText()} gpu=${gpu.msText()}",
-                    )
+            return@DisposableEffect onDispose { }
+        }
+        detachFrameProbe()
+        val handler = Handler(Looper.getMainLooper())
+        val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+            val total = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
+            if (total >= SlowFrameNs) {
+                val anim = metrics.getMetric(FrameMetrics.ANIMATION_DURATION)
+                val layout = metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION)
+                val draw = metrics.getMetric(FrameMetrics.DRAW_DURATION)
+                val ui = metrics.getMetric(FrameMetrics.UNKNOWN_DELAY_DURATION) +
+                    metrics.getMetric(FrameMetrics.INPUT_HANDLING_DURATION) +
+                    anim + layout + draw
+                // GPU 从 API 31 才有；它的时间**不在** ui/render 里，但算进 total。
+                val gpu = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    metrics.getMetric(FrameMetrics.GPU_DURATION)
+                } else {
+                    0L
                 }
+                // 转场/非转场切换时先把另一类结账，免得一段数字挂很久才落盘
+                val transition = running()
+                if (transition) idleFrames.flush("非转场") else transitionFrames.flush("转场")
+                val agg = if (transition) transitionFrames else idleFrames
+                agg.add(total, ui, draw, gpu)
+                agg.flushIfDue(if (transition) "转场" else "非转场")
             }
-            window.addOnFrameMetricsAvailableListener(listener, handler)
-            onDispose {
-                window.removeOnFrameMetricsAvailableListener(listener)
-                frameProbeInstalled = false
-            }
+        }
+        window.addOnFrameMetricsAvailableListener(listener, handler)
+        attachedWindow = window
+        attachedListener = listener
+        onDispose {
+            detachFrameProbe()
+            transitionFrames.flush("转场")
+            idleFrames.flush("非转场")
         }
     }
 }
 
-/** 进程级"探针装过了"开关：真机上出现过重复安装（每行日志成对）。 */
-private var frameProbeInstalled = false
+/** 2 秒窗口的慢帧统计：只留聚合值（一条一帧会把 800 条的环吃光）。 */
+private class FrameAgg {
+    private var frames = 0
+    private var totalSum = 0L
+    private var totalMax = 0L
+    private var uiSum = 0L
+    private var uiMax = 0L
+    private var drawMax = 0L
+    private var gpuSum = 0L
+    private var gpuMax = 0L
+    private var sinceFlush = SystemClock.elapsedRealtime()
+
+    fun add(total: Long, ui: Long, draw: Long, gpu: Long) {
+        frames += 1
+        totalSum += total
+        if (total > totalMax) totalMax = total
+        uiSum += ui
+        if (ui > uiMax) uiMax = ui
+        if (draw > drawMax) drawMax = draw
+        gpuSum += gpu
+        if (gpu > gpuMax) gpuMax = gpu
+    }
+
+    fun flushIfDue(kind: String) {
+        if (SystemClock.elapsedRealtime() - sinceFlush >= FrameAggWindowMs) flush(kind)
+    }
+
+    fun flush(kind: String) {
+        if (frames == 0) {
+            sinceFlush = SystemClock.elapsedRealtime()
+            return
+        }
+        AppLog.i(
+            "frame",
+            "帧统计 $kind ${frames} 帧：" +
+                "total 均${(totalSum / frames).msText()} 最大${totalMax.msText()}" +
+                " | ui 均${(uiSum / frames).msText()} 最大${uiMax.msText()}" +
+                " | draw 最大${drawMax.msText()}" +
+                " | gpu 均${(gpuSum / frames).msText()} 最大${gpuMax.msText()}",
+        )
+        frames = 0
+        totalSum = 0
+        totalMax = 0
+        uiSum = 0
+        uiMax = 0
+        drawMax = 0
+        gpuSum = 0
+        gpuMax = 0
+        sinceFlush = SystemClock.elapsedRealtime()
+    }
+}
+
+/** 聚合窗口：2 秒一行，够看分布又不至于把环吃光。 */
+private const val FrameAggWindowMs = 2_000L
+
+private val transitionFrames = FrameAgg()
+private val idleFrames = FrameAgg()
+
+/** 已装上的探针（window + listener 一起记，装新的之前先摘旧的）。 */
+private var attachedWindow: Window? = null
+private var attachedListener: Window.OnFrameMetricsAvailableListener? = null
+
+/** 摘掉上一份探针：真机上出现过装两遍 → 每帧记两条，把 800 条的环吃一半。 */
+private fun detachFrameProbe() {
+    val w = attachedWindow
+    val l = attachedListener
+    attachedWindow = null
+    attachedListener = null
+    if (w != null && l != null) runCatching { w.removeOnFrameMetricsAvailableListener(l) }
+}
 
 private fun Long.msText(): String = String.format(java.util.Locale.US, "%.1f", this / 1_000_000.0)
 

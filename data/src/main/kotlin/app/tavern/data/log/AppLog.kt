@@ -28,7 +28,9 @@ object AppLog {
         val message: String,
     )
 
-    private const val MAX_MEMORY = 800
+    // `apk-m279`：800 → 1500。慢帧探针以前一条一帧（滚动时每 8ms 一条），800 条只够装 8 秒，
+    // 用户 2026-12-02 那次日志因此丢了"进聊天"的几段。现在探针按 2 秒聚合，这里再放宽一档。
+    private const val MAX_MEMORY = 1500
     private const val MAX_FILE_BYTES = 1_000_000L
 
     private val memory = ArrayDeque<Entry>()

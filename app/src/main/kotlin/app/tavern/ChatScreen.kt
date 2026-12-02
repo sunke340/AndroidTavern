@@ -195,17 +195,20 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
     // 离场页还在组合树里（转场需要），但输入框光标与"选文字"手柄是**独立弹层**，
     // 不会跟 graphicsLayer 一起位移 —— 页面滑走了它们还钉在屏幕上（用户 2026-11-25 报的）。
     //
-    // 处理：离场时收焦点，并把消息列表**整体重建一次**（key 变化）。SelectionContainer 被销毁时
-    // 会连带清掉选区与手柄；不能用"给每个气泡传 selectable=false"的办法 —— 那样列表项会拿到
-    // 陈旧的 false，返回后最新一条气泡一直不可选（用户 2026-11-25 报的"要划走最新气泡才能选字"）。
+    // 处理：离场时收焦点；选区与手柄则靠**内容被销毁**（`SelectionContainer` 随组合一起走）。
+    // 不能用"给每个气泡传 selectable=false"的办法 —— 那样列表项会拿到陈旧的 false，
+    // 返回后最新一条气泡一直不可选（用户 2026-11-25 报的"要划走最新气泡才能选字"）。
+    //
+    // `apk-m279`：以前是这里 `epoch++` 把整棵列表重建一次（真机 `页面布局 chat(离场) 29ms`），
+    // 而离场页 280ms 后本来就被销毁 —— 白建一遍。现在改成 `PageStack` 在**拍完快照后**
+    // 把离场页的内容整棵扔掉：同样销毁 `SelectionContainer`（手柄照样立刻消失），
+    // 但不用重建一棵新列表。
     val pageIsCurrent = LocalPageIsCurrent.current
     val focusManager = LocalFocusManager.current
-    var selectionEpoch by remember { mutableIntStateOf(0) }
     LaunchedEffect(pageIsCurrent) {
         if (!pageIsCurrent) {
             focusManager.clearFocus(force = true)
-            selectionEpoch++
-            AppLog.i("ui", "离场：收掉输入焦点与选区 epoch=$selectionEpoch")
+            AppLog.i("ui", "离场：收掉输入焦点（选区由 PageStack 扔内容时一并销毁）")
         }
     }
     // ── 入场动画只给"真正新出现的行"（2026-11-26 用户第 3 条）────────────────
@@ -894,9 +897,8 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
         // reverseLayout：列表的"锚点"是底部，新消息天然出现在眼前，
         // 完全不需要滚动跟随——串流时也就不再有"每 60ms 跳一次"造成的整屏抽动。
         //
-        // key(selectionEpoch)：离场时 epoch +1，这一整层重建 —— SelectionContainer 随旧组合销毁，
-        // 选文字手柄/工具栏立刻消失（它们是窗口级弹层，不跟页面滑动）。
-        key(selectionEpoch) {
+        // 选文字手柄/工具栏是窗口级弹层，不跟页面滑动 —— 离场时必须让 `SelectionContainer` 随组合销毁。
+        // `apk-m279` 起这件事交给 `PageStack`：它拍完快照后把离场页内容整棵扔掉（见那边的注释）。
         // ── 唯一的行数据源（必须在 composable 里算，LazyColumn 的 DSL 不是 composable）──
         // 显示行 = 已提交的行 + （可能）正在生成的那一行。
         // 生成行在这里**合成**，不进 `state.gen.rows`：所以它不会被当成"已保存的消息"，
@@ -1323,7 +1325,6 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                         }
                     }
                 }
-        }
         }
         }
     }
