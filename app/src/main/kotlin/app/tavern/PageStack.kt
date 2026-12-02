@@ -276,10 +276,13 @@ internal fun <S> PageStack(
                     var softMs = 0L
                     var hwMs = 0L
                     for (dest in pages.toList()) {
-                        // 只拍**入场页**一张（`apk-m279`）：离场页改用它自己录好的图层，
-                        // 每帧多一次 display list 重放，换掉一半的"读回 + 上传"（真机 31ms）。
-                        // 位图和图层都不降质（图层是按原生分辨率重放），区别只是每帧成本。
-                        if (dest != target) continue
+                        // ⚠️ **两页都要拍**（`apk-m280` 回滚 m279 的"只拍一张"）。
+                        // 试过让离场页贴它自己录好的图层：① 一点没省 —— 真机 1 张位图的往返是
+                        // 30–58ms，而 2 张是 42–47ms（读回/上传不按张数线性，是被 GPU 拷贝本身
+                        // 吃掉的）；② 还赔了帧数 —— 每帧多一次 display list 重放，转场掉到
+                        // 32–34 帧、最长帧 16–33ms（原本 35 帧 / 8ms）。
+                        // ③ 更要命：拍完快照后离场页的内容会被扔掉，而录好的图层里引用的子节点
+                        // 跟着被释放 —— 屏幕上就是"滑走那页是空白的"。
                         val layer = snapshotLayers[dest] ?: continue
                         val bitmap = try {
                             val softStart = SystemClock.elapsedRealtime()
@@ -308,12 +311,12 @@ internal fun <S> PageStack(
                     AppLog.i(
                         "nav",
                         "转场快照 ${mode.name} 捕捉 ${SystemClock.elapsedRealtime() - snapStart}ms" +
-                            "（$snapCount 张位图，config=$snapConfig，另一页用图层；" +
+                            "（$snapCount 张，config=$snapConfig，" +
                             "录 ${recordMs}ms 读回 ${softMs}ms 上传 ${hwMs}ms）",
                     )
-                    // 两页在这一帧都已经录进各自的图层了：从现在起它们只画快照，内容可以扔。
-                    // （位图失败的那页也会走图层，所以按"有没有图层"来算，不按"有没有位图"。）
-                    captured = pages.filter { snapshotLayers[it] != null }.toSet()
+                    // 有几张位图，就有几页可以"只画快照、把内容扔掉"。
+                    // 位图是**拷贝**，和页面的节点无关：内容扔掉不会让它变空（图层会）。
+                    captured = frozenPages.keys.toSet()
                 } finally {
                     Trace.endSection()
                 }
@@ -485,9 +488,6 @@ internal fun <S> PageStack(
                                     dstSize = IntSize(size.width.toInt(), size.height.toInt()),
                                     filterQuality = FilterQuality.None,
                                 )
-                                // 没拍位图的那页（离场页）：贴它自己录好的图层。
-                                // 每帧一次 display list 重放，比位图贵一点，但省掉一整张的读回+上传。
-                                captured.contains(dest) -> drawLayer(snapshotLayer)
                                 // 拍图那一帧：录进自己的图层（同时贴出来），下一帧被拍成位图
                                 snapshotting -> {
                                     snapshotLayer.record(size = size.toIntSize()) {

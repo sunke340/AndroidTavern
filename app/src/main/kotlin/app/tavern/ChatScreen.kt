@@ -102,7 +102,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import app.tavern.core.regex.RegexEngine
@@ -1045,6 +1044,7 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                     items = displayRows.asReversed(),
                     key = { _, row -> row.uiKey },
                 ) { index, row ->
+                    val bubbleStartNs = if (BubbleCostWatch) System.nanoTime() else 0L
                     val isInflightRow = inflightNow != null && row.uiKey == inflightNow.uiKey
                     val isLastSettled = row.uiKey == state.gen.rows.lastOrNull()?.uiKey
                     // "会话第一条"按 **dbId** 认：窗口第一条在分页之后可能是中间某条
@@ -1297,6 +1297,17 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                                 modifier = Modifier.align(
                                     if (isAssistant) Alignment.Start else Alignment.End,
                                 ),
+                            )
+                        }
+                    }
+                    // 气泡组合耗时打点（`apk-m280`，只写日志）：进聊天那 98–139ms 的测量到底花在
+                    // 几条气泡上、跟正文字数是不是线性 —— 看不到这个就只能靠猜。
+                    if (BubbleCostWatch) {
+                        val bubbleMs = (System.nanoTime() - bubbleStartNs) / 1_000_000
+                        if (bubbleMs >= BubbleCostWatchMs) {
+                            AppLog.i(
+                                "frame",
+                                "气泡组合 ${row.uiKey} ${row.content.length}字 ${bubbleMs}ms",
                             )
                         }
                     }
@@ -2578,3 +2589,10 @@ private fun round1(value: Double): String {
     val scaled = kotlin.math.round(value * 10.0).toLong()
     return "${scaled / 10}.${kotlin.math.abs(scaled % 10)}"
 }
+
+
+/** 气泡组合耗时打点（`apk-m280`，只写日志，不改行为）：定位"进聊天"那一百多毫秒里的测量成本。 */
+private const val BubbleCostWatch = true
+
+/** 单条气泡组合超过这个时长才记（120Hz 一个 vsync 8.3ms）。 */
+private const val BubbleCostWatchMs = 8L
