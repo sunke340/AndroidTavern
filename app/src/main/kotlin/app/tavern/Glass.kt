@@ -546,7 +546,10 @@ fun GlassSurface(
                             },
                         ),
                 ) {
-                    Canvas(Modifier.fillMaxSize().blur(GlassBlur)) {
+                    // 不再给磨砂层加 42px 高斯（`apk-m276`）：底片本来就是 1/8 小图，
+                    // 放大采样已经糊了；这一遍高斯是每个玻璃面每帧一次离屏 + 一次模糊，
+                    // 而它换来的只是"再软一点"。真机对比后如果糊度不够再加回来。
+                    Canvas(Modifier.fillMaxSize()) {
                         val origin = nodeOrigin - contentOrigin()
                         // 这个节点比玻璃面大一圈，所以先把 pad 加回来；小层是 1/FrostScale 的，换算过去。
                         translate(left = pad.toFloat(), top = pad.toFloat()) {
@@ -590,13 +593,14 @@ fun GlassSurface(
         }
 
         // 边缘高光：由外向内叠几层，边缘最亮、往内渐淡。
+        // 液态档不画这一层（面色/镜面/亮线都由着色器给）—— 整个节点都不建，省一次遍历。
         //
         // 两个几何约束（都是量像素量出来的）：
         // ① **整条亮带画在面内侧**：描边默认以边界线为中心，外半圈落在页面底色上 ——
         //    浅色按钮上就是一条纯白描边、像贴纸（2026-11-23 用户："边缘的光是纯白的"）。
         //    所以把每层往内缩半个线宽，并只在玻璃档裁形状；轻量档的细描边不该被裁细。
         // ② 只裁不缩没用：裁掉外半圈后 1dp 的层只剩 0.5dp，肉眼就是"没有高光"。
-        Box(
+        if (!liquidOn) Box(
             Modifier
                 .matchParentSize()
                 .then(if (glass) Modifier.clip(shape) else Modifier)

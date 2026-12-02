@@ -149,8 +149,9 @@ internal fun <S> PageStack(
     val progress = remember { Animatable(1f) }
     val latestOnRemoved by rememberUpdatedState(onRemoved)
 
-    // 转场慢帧探针（只读）：把"最长帧"拆成 UI 线程 / 渲染线程两笔钱
-    SlowFrameProbe(active = { running })
+    // 慢帧探针（只读）：把"最长帧"拆成 UI 线程 / 渲染 / GPU 三笔钱。
+    // `apk-m276` 起**常开**（不再只在转场时记）：滚动、弹层、串流这些场景同样要这份数据。
+    SlowFrameProbe(running = { running })
     // 给页面读"现在在不在转场动画里"。`remember` 一个闭包：引用稳定，调用时才读 `running`，
     // 所以页面在绘制阶段调用它不会引起重组（见 LocalPageAnimating 的文档）。
     val animatingNow = remember { { running } }
@@ -479,7 +480,7 @@ private const val SlowFrameNs = 9_000_000L
  * 真机没有 logcat，所以走 `AppLog`（`tag=frame`）。
  */
 @Composable
-private fun SlowFrameProbe(active: () -> Boolean) {
+private fun SlowFrameProbe(running: () -> Boolean) {
     val view = LocalView.current
     val window = remember(view) { view.context.findActivity()?.window }
     DisposableEffect(window) {
@@ -492,32 +493,31 @@ private fun SlowFrameProbe(active: () -> Boolean) {
             frameProbeInstalled = true
             val handler = Handler(Looper.getMainLooper())
             val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
-                if (active()) {
-                    val total = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
-                    if (total >= SlowFrameNs) {
-                        val anim = metrics.getMetric(FrameMetrics.ANIMATION_DURATION)
-                        val layout = metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION)
-                        val draw = metrics.getMetric(FrameMetrics.DRAW_DURATION)
-                        val sync = metrics.getMetric(FrameMetrics.SYNC_DURATION)
-                        val ui = metrics.getMetric(FrameMetrics.UNKNOWN_DELAY_DURATION) +
-                            metrics.getMetric(FrameMetrics.INPUT_HANDLING_DURATION) +
-                            anim + layout + draw
-                        val render = metrics.getMetric(FrameMetrics.COMMAND_ISSUE_DURATION) +
-                            metrics.getMetric(FrameMetrics.SWAP_BUFFERS_DURATION)
-                        // GPU 从 API 31 才有；它的时间**不在** ui/render 里，但算进 total。
-                        val gpu = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            metrics.getMetric(FrameMetrics.GPU_DURATION)
-                        } else {
-                            0L
-                        }
-                        AppLog.i(
-                            "frame",
-                            "转场慢帧 total=${total.msText()} ui=${ui.msText()} " +
-                                "anim=${anim.msText()} draw=${draw.msText()} " +
-                                "layout=${layout.msText()} render=${render.msText()} " +
-                                "sync=${sync.msText()} gpu=${gpu.msText()}",
-                        )
+                val total = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
+                if (total >= SlowFrameNs) {
+                    val anim = metrics.getMetric(FrameMetrics.ANIMATION_DURATION)
+                    val layout = metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION)
+                    val draw = metrics.getMetric(FrameMetrics.DRAW_DURATION)
+                    val sync = metrics.getMetric(FrameMetrics.SYNC_DURATION)
+                    val ui = metrics.getMetric(FrameMetrics.UNKNOWN_DELAY_DURATION) +
+                        metrics.getMetric(FrameMetrics.INPUT_HANDLING_DURATION) +
+                        anim + layout + draw
+                    val render = metrics.getMetric(FrameMetrics.COMMAND_ISSUE_DURATION) +
+                        metrics.getMetric(FrameMetrics.SWAP_BUFFERS_DURATION)
+                    // GPU 从 API 31 才有；它的时间**不在** ui/render 里，但算进 total。
+                    val gpu = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        metrics.getMetric(FrameMetrics.GPU_DURATION)
+                    } else {
+                        0L
                     }
+                    AppLog.i(
+                        "frame",
+                        "慢帧 ${if (running()) "转场" else "非转场"} " +
+                            "total=${total.msText()} ui=${ui.msText()} " +
+                            "anim=${anim.msText()} draw=${draw.msText()} " +
+                            "layout=${layout.msText()} render=${render.msText()} " +
+                            "sync=${sync.msText()} gpu=${gpu.msText()}",
+                    )
                 }
             }
             window.addOnFrameMetricsAvailableListener(listener, handler)
