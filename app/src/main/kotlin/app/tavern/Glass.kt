@@ -89,11 +89,15 @@ private const val BlurInShader = false
  * 变形（不是纯平移）。把模糊挪到 1/4 分辨率上（sigma 12dp/4 = 3dp）后再放大，降采样因子跟着
  * 变小、网格也变粗，理论上这股"网格痕迹"会弱得多，同时模糊成本降到 1/16。
  *
- * **结论：m299 照旧闪、观感也没变** —— 与"糊在哪一层/sigma 多大"无关，就是系统模糊那套近似本身。
- * 于是 `apk-m300` 改由着色器自己做 9 抽头卷积（见 `LiquidGlass.kt` 的 `sampleBlurred`），
- * 这个常量留着当兜底开关（打开 = 回到图层模糊）。
+ * **m299 照旧闪、观感也没变** —— 与"糊在哪一层/sigma 多大"无关，就是系统模糊那套近似本身。
+ * `apk-m300`（着色器里 9 抽头）撞性能墙（每次 `uContent.eval` 约 +7ms GPU）。
+ * `apk-m301` 改走另一条：**多级小 sigma** —— 在 1/FrostScale 的图层上叠几级很小的模糊
+ * （每级 2.6px，远小于 42px 的"大 sigma"），期望每级都不触发 Skia 的降采样近似。
  */
-private const val BlurOnFrostLayer = false
+private const val BlurOnFrostLayer = true
+
+/** 图层上叠几级小 sigma 模糊（`apk-m301` 对照）。4 级：等效 sigma = 单级 × 2。 */
+private const val FrostLevels = 4
 
 /**
  * 降采样倍数：内容层按 1/[FrostScale] 录一份小层，放大时的线性插值就是"糊"。
@@ -108,8 +112,11 @@ private const val BlurOnFrostLayer = false
  *
  * **`apk-m296` 试过 1f（全分辨率、不放大）**：真机结论是**闪烁照旧** —— 分辨率排除。
  * `apk-m297` 又把胶囊的折射关掉：**还是闪** —— 折射位移排除。
- * `apk-m298` 把模糊也关掉：用户确认"**完全顺滑**" —— 于是锁定模糊这一段（见 [BlurOnFrostLayer]，
- * `apk-m299` 把模糊挪到图层自己的分辨率上）。
+ * `apk-m298` 把模糊也关掉：用户确认"**完全顺滑**" —— 于是锁定模糊这一段。
+ * `apk-m299` 把模糊挪到图层自己的分辨率上：照旧闪 → 与"糊在哪一层 / sigma 多大"无关。
+ * `apk-m300` 想在 AGSL 里自己卷积：GPU 帧时间 7–9ms → 58–68ms，性能墙，已废。
+ * `apk-m301`（当前对照）：**多级小 sigma** —— `FrostScale=8`，在 1/8 图层上叠 4 级 2.6px 的模糊。
+ * 每级都在 Skia "降采样近似"的阈值以下，理论上每级都是平移不变的卷积，叠起来仍然是。
  *
  * 为什么要这一版：横向看别人的实现（Haze 的 `contentLayer.record { drawContentSafely() }`、
  * Backdrop 的 `layer.record(size)`）**都录全分辨率**，模糊作用在原始分辨率上；而"按 1/N 栅格化
@@ -120,7 +127,7 @@ private const val BlurOnFrostLayer = false
  * 代价：磨砂层面积 ×16（整页 1260×2800）。所以这一版**同时**打了磨砂重录耗时与滚动帧统计，
  * 用来看"去掉 1/N 之后要付多少钱"（日志 `tag=glass 磨砂重录…`、`tag=scroll 滚动帧统计…`）。
  */
-internal var FrostScale = 4f
+internal var FrostScale = 8f
     private set
 
 /** 上一次打过日志的磨砂层尺寸（只在尺寸变化时报一次，不刷屏）。 */
@@ -222,8 +229,20 @@ internal fun DrawScope.recordFrostOf(
     // 模糊挂在**图层**上：图层是 1/FrostScale 的，所以 sigma 也要按比例缩（见 [BlurOnFrostLayer]）。
     // 只设一次：图层是 remember 出来的，重复赋值只会反复脏化图层。
     if (BlurOnFrostLayer && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && frost.renderEffect == null) {
-        val sigma = GlassBlur.toPx() / FrostScale
-        frost.renderEffect = BlurEffect(radiusX = sigma, radiusY = sigma)
+        // 多级小 sigma（`apk-m301`）：屏幕上一共要糊 [GlassBlur] 那么多，摊到 [FrostLevels] 级上，
+        // 每级的 sigma = 总量 / √级数（多级高斯叠加的等效 sigma = s·√n）。
+        // 关键：**每级都要足够小**，小到 Skia 不再走"降采样 → 盒式 → 升采样"那套近似 ——
+        // 那套近似的降采样网格钉在空间里，内容平移时会被重新采样，才是"糊块颜色会变"的根源。
+        val totalPx = GlassBlur.toPx() / FrostScale
+        val levelPx = totalPx / kotlin.math.sqrt(FrostLevels.toFloat())
+        var fx: ComposeRenderEffect? = null
+        repeat(FrostLevels) { fx = BlurEffect(fx, levelPx, levelPx) }
+        frost.renderEffect = fx
+        AppLog.i(
+            "glass",
+            "磨砂模糊：${FrostLevels} 级 × ${levelPx}px（层像素），等效全屏约 " +
+                "${levelPx * kotlin.math.sqrt(FrostLevels.toFloat()) * FrostScale}px，scale=$FrostScale",
+        )
     }
 }
 
