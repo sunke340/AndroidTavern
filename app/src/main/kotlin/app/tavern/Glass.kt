@@ -74,24 +74,6 @@ internal var FrostScale = 4f
 /** 上一次打过日志的磨砂层尺寸（只在尺寸变化时报一次，不刷屏）。 */
 private var loggedFrostSize = IntSize.Zero
 
-/**
- * ⚠️ **排查用开关**（`apk-m294`）：磨砂层只在第一次（或尺寸变化时）录一次，之后不再更新。
- *
- * 为什么：用户报"玻璃下方有内容滑过时折射轻微闪烁"，而 120Hz 逐帧探针（`GlassProbe`）测出来
- * 是**平滑**的（慢速滑动时反相关 +0.22、交替比 1.59），没有逐帧交替。所以怀疑"闪烁"其实是
- * 磨砂图案**每帧重录、跟着内容快速爬动**给人的观感。
- *
- * 冻住之后：滚动时玻璃里是一张**静止**的磨砂图。
- * - 闪烁消失 → 就是磨砂层每帧重录造成的（下一步做时间维混合，不降清晰度）；
- * - 闪烁还在 → 与磨砂无关，去查 `Modifier.blur` 或着色器那一层。
- *
- * 出结论后**必须置回 false**：冻住时玻璃背景是不动的，观感完全不对。
- */
-private const val FrostFreezeForTest = true
-
-/** 已经录过一次磨砂层（配合 [FrostFreezeForTest]）。 */
-private var frostFrozen = false
-
 /** 玻璃白底浓度：越高越像奶白塑料，越低越透。手感调这里。 */
 private const val GlassFillAlpha = 0.34f
 
@@ -177,11 +159,9 @@ internal fun DrawScope.recordFrostOf(
         AppLog.i(
             "glass",
             "磨砂层 内容=${size.width}x${size.height} 层=${frostSize.width}x${frostSize.height} " +
-                "scale=$FrostScale${if (FrostFreezeForTest) "（已冻结，排查用）" else ""}",
+                "scale=$FrostScale",
         )
     }
-    if (FrostFreezeForTest && frostFrozen) return
-    frostFrozen = true
     frost.record(
         size = frostSize,
     ) {
