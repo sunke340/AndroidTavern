@@ -68,7 +68,8 @@ internal val GlassBlur = 12.dp
  *
  * 改回 8 就是退回旧观感；两个值都验证过再定稿（别只看一版）。
  *
- * **`apk-m296`（对照，不是定稿）**：暂时调到 **1f** —— 磨砂层按全分辨率录、不放大。
+ * **`apk-m296` 试过 1f（全分辨率、不放大）**：真机结论是**闪烁照旧** —— 分辨率排除。
+ * 现在退回 4f 当基线，另开 `apk-m297` 的单变量对照（关折射，见 `ChatScreen` 的 `capsuleSpec`）。
  *
  * 为什么要这一版：横向看别人的实现（Haze 的 `contentLayer.record { drawContentSafely() }`、
  * Backdrop 的 `layer.record(size)`）**都录全分辨率**，模糊作用在原始分辨率上；而"按 1/N 栅格化
@@ -79,7 +80,7 @@ internal val GlassBlur = 12.dp
  * 代价：磨砂层面积 ×16（整页 1260×2800）。所以这一版**同时**打了磨砂重录耗时与滚动帧统计，
  * 用来看"去掉 1/N 之后要付多少钱"（日志 `tag=glass 磨砂重录…`、`tag=scroll 滚动帧统计…`）。
  */
-internal var FrostScale = 1f
+internal var FrostScale = 4f
     private set
 
 /** 上一次打过日志的磨砂层尺寸（只在尺寸变化时报一次，不刷屏）。 */

@@ -9,8 +9,8 @@
 ## 30 秒
 
 - **问题**：液态玻璃（聊天页**输入胶囊**）下方有消息滑过时，折射会**轻微闪烁**。
-- **代码 / 最新包**：`apk-m296`（对照：`FrostScale = 1f`，去掉 1/N 栅格化；同版加了磨砂重录耗时与滚动帧统计）。
-  上一个稳定基线是 `apk-m295`（= m293 状态：`FrostScale = 4f` + 探针在）。
+- **代码 / 最新包**：`apk-m297`（对照：胶囊 `refraction = 0`，模糊/玻璃面/高光照旧；`FrostScale` 退回 4）。
+  `apk-m296` 是分辨率对照（`FrostScale=1`），结论：**照旧闪 → 分辨率排除**。稳定基线 `apk-m295`。
 - **已经排除的**（都有真机数据）：
   1. **不是逐帧交替**：120Hz 逐帧探针（74/74 帧、步长 1）在**慢速**滑动下测得
      `交替比 1.59 / 反相关 +0.22` —— 相邻帧变化**同向**，是平滑推进。
@@ -21,12 +21,13 @@
 - **横向对比（2026-12-03 读源码，结论重要）**：Haze 的 `contentLayer.record { drawContentSafely() }`
   和 Backdrop 的 `layer.record(size)` **都每帧重录、都录全分辨率**，模糊作用在原始分辨率上。
   所以"每帧重录"不是我们独有的；**独有的那一步是"按 1/N 栅格化再放大"**（ADR 0005 为省成本自研）。
-- **正在验的一步（`apk-m296`）**：`FrostScale = 1f` —— 全分辨率重录、不放大，看闪不闪。
-  代价是磨砂层面积 ×16，同版打了 `tag=glass 磨砂重录[窗口]`（每帧重录耗时）和
-  `tag=scroll 滚动帧统计`（帧数/最长帧），用来算这笔账。
-- **再下一步看结果**：不闪 → 1/N 栅格化坐实，定稿方向是"只录玻璃那条带的全分辨率"
-  （胶囊约 1200×160，面积和 1/4 整页相当）；照旧闪 → 与分辨率无关，二分 `refraction = 0` 与
-  `Modifier.blur`。
+- **m296 量出来的两件事（推翻两个假设）**：① `FrostScale=1` 照旧闪 → **分辨率排除**；
+  ② 一段 13 秒滚动里 `recordFrostOf` 只跑 **3 次**（1598 帧 / 120fps）→ **"每帧重录"不成立**
+  （单次 0.0ms：`record` 只记绘制指令，栅格化在合成时）。详见 pitfalls。
+- **正在验的一步（`apk-m297`）**：胶囊 `refraction = 0` —— 折射位移采样是不是"闪烁"的来源。
+  不闪 → 只调折射强度/带宽；照旧闪 → 与折射无关，下一刀砍 `Modifier.blur`。
+- **别再做的事**：拿 `GlassProbe` 的交替比/反相关当判据 —— 玻璃区太平，位移估不出来，
+  静止对照测出 13.52 比运动段 8.43 还大（见 pitfalls）。
 
 ## 这一轮试过什么（按包，别重复走）
 
@@ -39,7 +40,8 @@
 | `apk-m293` | 加「静止对照」（滑动结束再抓 24 帧）、位移搜索放宽到 ±40px、抓帧挪到页面级 scope | 慢滚：交替比 1.59 / 反相关 +0.22 / 位移≈0 → **平滑，不是交替** |
 | `apk-m294` | 磨砂层冻住（只在第一次录） | ❌ **玻璃变黑**（空图层 ⇒ 黑）。实验方式本身无效，已回退 |
 | `apk-m295` | 回滚 m294 | 稳定基线（`FrostScale=4`） |
-| `apk-m296` | `FrostScale` 4 → **1**（全分辨率重录、不放大）+ 磨砂重录耗时 + 滚动帧统计 | 对照包，判"1/N 栅格化"是不是主因 |
+| `apk-m296` | `FrostScale` 4 → **1**（全分辨率重录、不放大）+ 磨砂重录耗时 + 滚动帧统计 | ❌ 照旧闪 → 分辨率不是主因；顺带量到"record 每段只跑 3 次" |
+| `apk-m297` | 胶囊 `refraction = 0`（模糊/面/高光照旧），`FrostScale` 退回 4 | 当前对照：判折射位移采样 |
 
 ## 测量工具（这一轮建的，能复用）
 
@@ -137,16 +139,17 @@
 
 | 文件 | 内容 |
 |---|---|
-| `app/src/main/kotlin/app/tavern/Glass.kt` | `FrostScale = 1f`（**m296 对照，不是定稿**）；`recordFrostOf` 全分辨率录制；`GlassSurface` 的磨砂放大 + `blur(12dp)` + 着色器 |
+| `app/src/main/kotlin/app/tavern/Glass.kt` | `FrostScale = 4f`（m296 试过 1，已否）；`recordFrostOf` 1/4 录制；`GlassSurface` 的磨砂放大 + `blur(12dp)` + 着色器 |
 | `app/src/main/kotlin/app/tavern/LiquidGlass.kt` | AGSL 着色器：`uContent` = **放大后的磨砂**（不是实时内容！）、`sdfNormal` 算 4 次 SDF |
 | `app/src/main/kotlin/app/tavern/DetailPage.kt` | `GlassDetailScaffold`：内容直接上屏 + `recordFrostOf` |
 | `app/src/main/kotlin/app/tavern/GlassProbe.kt` | 探针（`Enabled = true`）+ `FrostCostWatch`（磨砂重录耗时，m296 加）；出结论后两个一起关掉 |
-| `app/src/main/kotlin/app/tavern/ChatScreen.kt` | 输入区上报玻璃区窗口坐标 + 滑动触发探针 + 滚动帧统计（m296）；`ChatCostWatch = false` |
+| `app/src/main/kotlin/app/tavern/ChatScreen.kt` | 输入区上报玻璃区窗口坐标 + 滑动触发探针 + 滚动帧统计；**胶囊 `capsuleSpec`（m297 关折射）**；`ChatCostWatch = false` |
 | `app/build.gradle.kts` | `release` 构建类型（不 minify、`isDebuggable=false`、沿用 `.debug` 包名后缀） |
 
 ## 回退点
 
-- **`apk-m296`** ＝当前对照包：`FrostScale=1` + 探针在 + 两条性能日志。
+- **`apk-m297`** ＝当前对照包：胶囊关折射 + 两条性能日志。
+- **`apk-m296`** ＝分辨率对照（已否）：`FrostScale=1`。
 - **`apk-m295`** ＝稳定基线：`FrostScale=4` + 探针在 + 玻璃观感正常。
 - `apk-m293` = 同一份代码（m295 只是它的回滚提交）。
 - `apk-m287` = 关掉测量打点的收尾包（`FrostScale=8`、无探针）。
