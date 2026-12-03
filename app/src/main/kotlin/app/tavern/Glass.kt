@@ -108,7 +108,9 @@ private const val FrostLevels = 4
  *
  * 代价：节点面积大一圈（胶囊约 +37%），模糊成本按面积走。
  */
-private const val BlurPadSigma = 3.5f
+private const val BlurPadSigma = 1f
+// `apk-m302` 试过 3.5σ（让被 clamp 的节点边缘完全不进可见区，对应 Flutter 那条 tile mode 线索）：
+// 真机**还是闪**，白付 37% 节点面积 —— 已退回 1σ。
 
 /**
  * 降采样倍数：内容层按 1/[FrostScale] 录一份小层，放大时的线性插值就是"糊"。

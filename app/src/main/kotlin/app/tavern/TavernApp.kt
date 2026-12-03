@@ -26,6 +26,7 @@ class TavernApp : Application() {
                 " ${android.os.Build.MANUFACTURER}/${android.os.Build.MODEL}",
         )
         logAnimationScale()
+        logPlatformGlass()
 
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
@@ -36,6 +37,35 @@ class TavernApp : Application() {
             }
             defaultHandler?.uncaughtException(thread, error)
         }
+    }
+
+    /**
+     * 玻璃相关的平台能力（`apk-m303`，纯探测）。
+     *
+     * `RenderNode.setBackdropRenderEffect` 是 **API 37.2** 才有的接口：对"节点背后已经画好的内容"
+     * 直接应用 RenderEffect，平台在合成时糊真背景 —— 没有快照、没有降采样网格，磨砂随内容滚动时的
+     * 闪烁从原理上就不存在。它能不能用，只能运行时问系统：
+     * 厂商 ROM 号（如 `PD2405B_A_17.2.14.2...`）是自己一套编号，和 SDK minor 不是一回事。
+     *
+     * 全部用反射 / runCatching：工程 compileSdk 还是 35，`SDK_INT_FULL`、`RenderNode` 都不能直接写死。
+     */
+    private fun logPlatformGlass() {
+        val hasBackdrop = runCatching {
+            android.graphics.RenderNode::class.java.getMethod(
+                "setBackdropRenderEffect",
+                android.graphics.RenderEffect::class.java,
+            )
+        }.isSuccess
+        val sdkFull = runCatching {
+            android.os.Build.VERSION::class.java.getField("SDK_INT_FULL").getInt(null)
+        }.getOrElse { -1 }
+        AppLog.i(
+            "glass",
+            "平台能力 sdk=${android.os.Build.VERSION.SDK_INT} full=$sdkFull" +
+                " release=${android.os.Build.VERSION.RELEASE}" +
+                " 补丁=${android.os.Build.VERSION.SECURITY_PATCH}" +
+                " backdropEffect=${if (hasBackdrop) "有" else "无"}",
+        )
     }
 
     /**

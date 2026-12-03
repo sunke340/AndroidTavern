@@ -48,8 +48,8 @@ import kotlinx.coroutines.withContext
  */
 internal object GlassProbe {
 
-    /** 排查总开关：出结论后置 false。 */
-    private const val Enabled = true
+    /** 排查总开关：出结论后置 false（2026-12-03 已结：平台固有，见接手卡）。 */
+    private const val Enabled = false
 
     /** 0 = 还没开始；1 = 运动段抓完、等静止对照；2 = 全部完成。 */
     private var phase = 0
@@ -330,8 +330,8 @@ internal object GlassProbe {
  */
 internal object FrostCostWatch {
 
-    /** 诊断开关：查完置 false。 */
-    private const val Enabled = true
+    /** 诊断开关：查完置 false（同上）。 */
+    private const val Enabled = false
 
     private var frames = 0
     private var totalMs = 0.0
