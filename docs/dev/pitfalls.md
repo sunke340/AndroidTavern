@@ -1803,3 +1803,19 @@ LAYOUT_MEASURE / DRAW / SYNC / COMMAND_ISSUE / SWAP_BUFFERS / TOTAL_DURATION`（
 `apk-m300` 改为在 AGSL 里用**固定偏移 9 抽头**做卷积（`LiquidGlass.kt` 的 `sampleBlurred`）：
 采样点固定在玻璃节点的坐标系里，内容平移时输出严格跟着平移。代价是每个像素 9 次纹理采样
 （原来系统模糊是 1 次 + 内部多 pass），要盯住帧时间。
+
+## 这个着色器里每次 `uContent.eval` 大约要 +7ms GPU（2026-12-03，`apk-m300`）
+
+试过把模糊改成 AGSL 里的固定 9 抽头卷积（`sampleBlurred`），思路是对的（固定偏移采样 =
+真正平移不变的卷积），但真机数据直接否掉：
+
+| | `apk-m295`（系统模糊） | `apk-m300`（9 抽头 AGSL） |
+|---|---|---|
+| GPU 帧时间 | 均 7–9ms | **均 58–68ms，最长 103ms** |
+| 滚动 | 120fps | ~85fps |
+| 着色器失败日志 | — | **没有**（shader 编过了，就是慢） |
+
+9 抽头 ≈ +7ms/次 × 8 ≈ +56ms，和实测对得上。结论：**别在这个 RuntimeShader 里做多抽头卷积**，
+一次额外的 `eval` 就是几毫秒。要修"系统模糊非平移不变"，只能走便宜的路：
+小 sigma 的多级系统模糊、时间维混合、或者干脆把磨砂做成更"匀"的材质。
+（代码保留着，`BlurInShader = false` 关掉了；真要再试，先想清楚抽头数和帧预算。）

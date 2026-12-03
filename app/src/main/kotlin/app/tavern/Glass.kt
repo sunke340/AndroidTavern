@@ -69,8 +69,14 @@ internal val GlassBlur = 12.dp
  *
  * 打开时：玻璃节点不再挂 `Modifier.blur`，磨砂图层也不挂 `RenderEffect`，模糊只在这段 AGSL 里算。
  * 兜底（着色器不可用 / 老系统）仍然走系统模糊。
+ *
+ * **⚠️ 2026-12-03 真机实测：这条路在这台机器上不可行，已关掉（`apk-m300` → 回退）。**
+ * 9 抽头版本 GPU 帧时间从 7–9ms 涨到 **58–68ms（最长 103ms）**，滚动从 120fps 掉到 ~85fps，
+ * 也没有打"着色器失败" —— 说明 shader 编过了但每次 `uContent.eval` 大约要 +7ms GPU。
+ * 所以**不能再把卷积塞进这个着色器**；要修"系统模糊非平移不变"，只能换更便宜的路子
+ * （例如小 sigma 的多级系统模糊、或时间维混合），见接手卡。
  */
-private const val BlurInShader = true
+private const val BlurInShader = false
 
 /**
  * 模糊放在**磨砂图层自己的分辨率**上，而不是"放大到整屏之后再糊"（`apk-m299`，对照→候选定稿）。
