@@ -1667,6 +1667,8 @@ private fun ChatInputBar(
             shadowScale = 0.5f,
             // `apk-m297` 对照：折射=0（见上面 capsuleSpec）
             liquid = capsuleSpec,
+            // `apk-m298` 对照：模糊=0 —— 玻璃退化成"一块清晰窗口"，只剩图层重放与着色器采样
+            blurRadius = 0.dp,
             modifier = Modifier.weight(1f),
         ) {
             // 布局说明（2026-11-25 第四轮）：膨胀出来的**那一行只负责高度**，

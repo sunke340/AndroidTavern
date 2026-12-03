@@ -46,6 +46,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
@@ -69,7 +70,9 @@ internal val GlassBlur = 12.dp
  * 改回 8 就是退回旧观感；两个值都验证过再定稿（别只看一版）。
  *
  * **`apk-m296` 试过 1f（全分辨率、不放大）**：真机结论是**闪烁照旧** —— 分辨率排除。
- * 现在退回 4f 当基线，另开 `apk-m297` 的单变量对照（关折射，见 `ChatScreen` 的 `capsuleSpec`）。
+ * `apk-m297` 又把胶囊的折射关掉：**还是闪** —— 折射位移排除。
+ * 只剩模糊这一段没动过，所以 `apk-m298` 是"**清晰窗口**"对照：1f + 折射 0 + 胶囊 `blurRadius = 0`，
+ * 玻璃退化成"一块清晰的窗口"。它要是不是完全顺滑，就说明问题在图层重放/采样本身。
  *
  * 为什么要这一版：横向看别人的实现（Haze 的 `contentLayer.record { drawContentSafely() }`、
  * Backdrop 的 `layer.record(size)`）**都录全分辨率**，模糊作用在原始分辨率上；而"按 1/N 栅格化
@@ -80,7 +83,7 @@ internal val GlassBlur = 12.dp
  * 代价：磨砂层面积 ×16（整页 1260×2800）。所以这一版**同时**打了磨砂重录耗时与滚动帧统计，
  * 用来看"去掉 1/N 之后要付多少钱"（日志 `tag=glass 磨砂重录…`、`tag=scroll 滚动帧统计…`）。
  */
-internal var FrostScale = 4f
+internal var FrostScale = 1f
     private set
 
 /** 上一次打过日志的磨砂层尺寸（只在尺寸变化时报一次，不刷屏）。 */
@@ -408,12 +411,18 @@ fun GlassSurface(
      * 只有"整条铺满屏幕边缘"的页头磨砂条传 null（它的边就是屏幕边，折射只会变成噪声）。
      */
     liquid: LiquidGlassSpec? = LiquidGlassSpec.Default,
+    /**
+     * 模糊半径。默认 [GlassBlur]；**只有排查用的对照包会传别的值**（`apk-m298` 传 0，
+     * 把玻璃变成"一块清晰窗口"，用来判"糊块轻微变化"是不是模糊这一段造成的）。
+     * 外扩量跟着它走 —— 外扩就是给模糊采样留的边，模糊为 0 时不该再外扩。
+     */
+    blurRadius: Dp = GlassBlur,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val palette = LocalTavernPalette.current
     val surface = MaterialTheme.colorScheme.surface
     val density = LocalDensity.current
-    val pad = with(density) { GlassBlur.roundToPx() }
+    val pad = with(density) { blurRadius.roundToPx() }
     var nodeOrigin by remember { mutableStateOf(Offset.Zero) }
 
     // 液态玻璃：把这条磨砂层当"底片"喂给着色器，边缘做真折射。
@@ -582,7 +591,7 @@ fun GlassSurface(
                             },
                         ),
                 ) {
-                    Canvas(Modifier.fillMaxSize().blur(GlassBlur)) {
+                    Canvas(Modifier.fillMaxSize().blur(blurRadius)) {
                         val origin = nodeOrigin - contentOrigin()
                         // 这个节点比玻璃面大一圈，所以先把 pad 加回来；小层是 1/FrostScale 的，换算过去。
                         translate(left = pad.toFloat(), top = pad.toFloat()) {
@@ -702,6 +711,7 @@ fun GlassSurface(
     // 默认必须和另一个重载一致（`LiquidGlassSpec.Default`），写成 null 会把默认关掉 ——
     // 曾经的后果：聊天输入框走这条重载、没显式传，于是全 App 只有它还是旧玻璃（2026-11-23）。
     liquid: LiquidGlassSpec? = LiquidGlassSpec.Default,
+    blurRadius: Dp = GlassBlur,
     content: @Composable BoxScope.() -> Unit,
 ) = GlassSurface(
     frost = backdrop.frost,
@@ -716,5 +726,6 @@ fun GlassSurface(
     shadowBottomOnly = shadowBottomOnly,
     shadowScale = shadowScale,
     liquid = liquid,
+    blurRadius = blurRadius,
     content = content,
 )
