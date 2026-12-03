@@ -13,73 +13,61 @@ import android.view.View
 import android.view.Window
 import androidx.compose.runtime.withFrameNanos
 import app.tavern.data.log.AppLog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * 玻璃区"逐帧闪烁"探针（`apk-m289`）。
+ * 玻璃区"逐帧闪烁"探针（`apk-m289` 起）。
  *
  * ## 为什么需要它
  *
  * 用户报"液态玻璃下方有内容滑过时，折射轻微闪烁"。30fps 录屏**看不见**它：按 30fps 逐帧分析
- * 时，磨砂区对齐后的残差在空间上是平滑的（没有 8px 网格峰）、时间上方向一致（交替指数为正）——
- * 也就是说录屏里这块区域是"平滑地在变"。而 120Hz 屏幕上的 60Hz 逐帧交替，30fps 采样会把它
- * 伪装成平滑变化。所以必须**直接抓显示帧**，不经过相机。
+ * 时，磨砂区对齐后的残差在空间上平滑（无 8px 网格峰）、时间上方向一致（交替指数为正）。
+ * 而 120Hz 屏幕上的逐帧交替，30fps 采样会把它伪装成平滑变化。所以必须直接抓显示帧。
  *
- * ## 度量：交替比
+ * ## 三个指标
  *
- * 匀速滑动（内容在玻璃下平移）时，隔两帧的变化应该约等于相邻两帧变化的 **2 倍**；
- * 如果画面在"逐帧交替"（A/B/A/B），隔两帧几乎相同 → 比值 **接近 0**。
+ * 设 `d[i] = f[i] - f[i-1]`（逐像素，取亮度）：
  *
- * ```
- * 交替比 R = mean|f[i] - f[i-2]| / mean|f[i] - f[i-1]|
- * ```
- *
- * - `R ≈ 2`：平滑运动（可能只是"走样噪声"，不是逐帧交替）；
- * - `R → 0`：逐帧交替（60Hz 闪烁）——那时该查磨砂层"写入/采样"的次序或离屏缓冲。
+ * 1. **交替比** `R = mean|f[i]-f[i-2]| / mean|f[i]-f[i-1]| = mean|d[i]+d[i-1]| / mean|d[i]|`
+ *    - 匀速平移 → `d[i] ≈ d[i-1]` → **R ≈ 2**；
+ *    - 逐帧交替（A/B/A/B）→ `d[i] ≈ -d[i-1]` → **R ≈ 0**；
+ *    - 互不相关 → R ≈ 1.41。
+ * 2. **反相关** `C = mean(sign(d[i]) · sign(d[i-1]))`：平滑 +0.3…+0.8；逐帧来回跳 −0.5…−1。
+ * 3. **位移序列**：相邻两帧的垂直位移（行均值剖面的互相关）。滚动应该是同号、量级相近；
+ *    逐帧来回跳会看到正负交替。
  *
  * ## 怎么用
  *
- * 每次进程只跑一次：打开一个聊天、**滑动列表**，探针自动抓约 72 帧玻璃区（`PixelCopy`，
- * 取的是合成后的窗口画面），算完打一行 `tag=glass` 的 `闪烁探针 …` 日志。
- * 抓帧会给那一次滑动带来一点卡顿，属正常。
+ * 每次进程只跑一次：打开一个聊天、**持续滑动列表 2–3 秒**，探针自动抓约 72 帧玻璃区中间那块
+ * （`PixelCopy` 取合成后的窗口画面），算完打一行 `tag=glass` 的 `闪烁探针 …`。
+ * 逐帧取像素放在后台线程，尽量不拖慢被测量的帧。
  *
- * ⚠️ 排查完把 [Enabled] 置 false（或整文件删掉），别留在日常包里。
+ * ⚠️ 排查完把 [Enabled] 置 false（或整文件删掉）。
  */
 internal object GlassProbe {
 
     /** 排查总开关：出结论后置 false。 */
     private const val Enabled = true
 
-    /** 每次进程只跑一次。 */
     private var armed = true
 
     /** 玻璃区在窗口里的位置（由 `ChatScreen` 的输入区上报）。 */
     var rectInWindow: Rect? = null
 
-    /** 目标帧数与硬上限（防卡死）。 */
     private const val TargetFrames = 72
     private const val MaxFrames = 240
     private const val MaxMillis = 4_000L
-
-    /** 同时在飞的 `PixelCopy` 请求数上限。 */
     private const val MaxInFlight = 3
 
-    /** 亮度取样步长（每 [Step] 个像素取一个）：够算均值，又不用为每帧付全像素拷贝。 */
+    /** 亮度取样步长（每 [Step] 个像素取一个）。 */
     private const val Step = 2
 
-    /** 第一次滑动时调用；不是滑动线程持有者的话直接返回。 */
     suspend fun runOnce(view: View) {
         if (!Enabled || !armed) return
-        val rect = rectInWindow?.let { r ->
-            Rect(
-                r.left.coerceAtLeast(0),
-                r.top.coerceAtLeast(0),
-                r.right.coerceAtLeast(0),
-                r.bottom.coerceAtLeast(0),
-            )
-        } ?: return
+        val rect = rectInWindow ?: return
         if (rect.width() < 64 || rect.height() < 32) return
-        // 只取玻璃区的中间 60%×70%：用户指的就是中间；顺带把每帧的拷贝量降到 1/3，
-        // 才追得上 120Hz（追不上的话"相邻帧对"太少，交替比就没意义了）。
+        // 只取玻璃区中间 60%×70%：用户说的就是中间；也把每帧拷贝量降下来，才追得上 120Hz。
         val ix = (rect.width() * 0.2f).toInt()
         val iy = (rect.height() * 0.15f).toInt()
         val core = Rect(rect.left + ix, rect.top + iy, rect.right - ix, rect.bottom - iy)
@@ -87,7 +75,6 @@ internal object GlassProbe {
         val window = view.context.findActivity()?.window ?: return
         armed = false
         runCatching { capture(window, core) }.onFailure { e ->
-            // 别吞取消：离开聊天页时 LaunchedEffect 会取消这个协程，那不是失败
             if (e is kotlinx.coroutines.CancellationException) throw e
             AppLog.e("glass", "闪烁探针失败 ${e.javaClass.simpleName}", e)
         }
@@ -96,14 +83,12 @@ internal object GlassProbe {
     private suspend fun capture(window: Window, rect: Rect) {
         val w = rect.width()
         val h = rect.height()
-        val sw = w / Step
-        val sh = h / Step
         val handler = Handler(Looper.getMainLooper())
-        val frames = ArrayList<Pair<Int, FloatArray>>(TargetFrames)
+        val shots = ArrayList<Pair<Int, Bitmap>>(TargetFrames)
         val inFlight = intArrayOf(0)
         var frame = 0
         val startedAt = SystemClock.elapsedRealtime()
-        while (frames.size < TargetFrames &&
+        while (shots.size < TargetFrames &&
             frame < MaxFrames &&
             SystemClock.elapsedRealtime() - startedAt < MaxMillis
         ) {
@@ -121,9 +106,10 @@ internal object GlassProbe {
                     { status ->
                         inFlight[0] -= 1
                         if (status == PixelCopy.SUCCESS) {
-                            frames.add(index to luminance(bitmap, sw, sh))
+                            shots.add(index to bitmap)
+                        } else {
+                            bitmap.recycle()
                         }
-                        bitmap.recycle()
                     },
                     handler,
                 )
@@ -133,15 +119,120 @@ internal object GlassProbe {
                 bitmap.recycle()
             }
         }
-        // 收尾：等还在飞的请求回来（最多再等 0.5s）
         val deadline = SystemClock.elapsedRealtime() + 500
         while (inFlight[0] > 0 && SystemClock.elapsedRealtime() < deadline) {
             withFrameNanos { }
         }
-        analyse(frames, frame, w, h)
+        val sorted = shots.sortedBy { it.first }
+        // 取像素 + 统计都放后台：`getPixels` 每帧几十万像素，放主线程会把被测量的帧拖慢。
+        val line = withContext(Dispatchers.Default) { analyse(sorted, frame, w, h) }
+        AppLog.i("glass", line)
+        sorted.forEach { runCatching { it.second.recycle() } }
     }
 
-    private fun luminance(bitmap: Bitmap, sw: Int, sh: Int): FloatArray {
+    private fun analyse(
+        shots: List<Pair<Int, Bitmap>>,
+        seen: Int,
+        w: Int,
+        h: Int,
+    ): String {
+        if (shots.size < 8) return "闪烁探针 采集太少（${shots.size}/$seen 帧），跳过"
+        val sw = w / Step
+        val sh = h / Step
+        val lum = ArrayList<Pair<Int, FloatArray>>(shots.size)
+        for ((index, bitmap) in shots) lum.add(index to luma(bitmap, sw, sh))
+        var adjacent = 0.0
+        var adjacentN = 0
+        var parity = 0.0
+        var parityN = 0
+        var corr = 0.0
+        var corrN = 0
+        for (i in 2 until lum.size) {
+            val (i0, a) = lum[i]
+            val (i1, b) = lum[i - 1]
+            val (i2, c) = lum[i - 2]
+            if (i0 - i1 != 1) continue
+            adjacent += meanAbsDiff(a, b)
+            adjacentN += 1
+            if (i0 - i2 == 2) {
+                parity += meanAbsDiff(a, c)
+                parityN += 1
+                corr += signCorr(prev = c, mid = b, cur = a)
+                corrN += 1
+            }
+        }
+        if (adjacentN == 0 || parityN == 0) {
+            return "闪烁探针 没有连续帧对（采集 ${lum.size}/$seen），跳过"
+        }
+        val dAdj = adjacent / adjacentN
+        val dPar = parity / parityN
+        val ratio = if (dAdj > 1e-4) dPar / dAdj else -1.0
+        val anti = if (corrN > 0) corr / corrN else 0.0
+        val gaps = lum.zipWithNext { x, y -> y.first - x.first }
+        val step = if (gaps.isEmpty()) 0 else gaps.sorted()[gaps.size / 2]
+        val shifts = shiftSeries(lum, sh, limit = 18)
+        return "闪烁探针 区域=${w}x$h 采集 ${lum.size}/$seen 帧" +
+            "（步长中位 $step，连续对 $adjacentN / 隔两帧对 $parityN）：" +
+            "相邻差 ${f2(dAdj)} 同奇偶差 ${f2(dPar)} 交替比 ${f2(ratio)} 反相关 ${f2(anti)}" +
+            "（交替比≈2 平滑 / ≈0 逐帧交替；步长必须=1 才作数）" +
+            " 位移=${shifts}"
+    }
+
+    /** 相邻两帧的垂直位移（行均值剖面互相关，正 = 内容向上走）。 */
+    private fun shiftSeries(lum: List<Pair<Int, FloatArray>>, sh: Int, limit: Int): String {
+        val profiles = lum.map { (_, a) ->
+            val p = FloatArray(sh)
+            var k = 0
+            while (k < sh) {
+                var s = 0.0f
+                var x = 0
+                while (x < a.size / sh) {
+                    s += a[k * (a.size / sh) + x]
+                    x += 1
+                }
+                p[k] = s / (a.size / sh).coerceAtLeast(1)
+                k += 1
+            }
+            p
+        }
+        val out = ArrayList<String>()
+        for (i in 1 until profiles.size) {
+            if (lum[i].first - lum[i - 1].first != 1) continue
+            val a = profiles[i - 1]
+            val b = profiles[i]
+            var best = -2.0
+            var bestD = 0
+            for (d in -6..6) {
+                var sum = 0.0
+                var sa = 0.0
+                var sb = 0.0
+                var n = 0
+                var y = 0
+                while (y < sh) {
+                    val y2 = y + d
+                    if (y2 in 0 until sh) {
+                        sum += a[y] * b[y2]
+                        sa += a[y] * a[y]
+                        sb += b[y2] * b[y2]
+                        n += 1
+                    }
+                    y += 1
+                }
+                if (n > 4) {
+                    val c = sum / (kotlin.math.sqrt(sa * sb) + 1e-6)
+                    if (c > best) {
+                        best = c
+                        bestD = d
+                    }
+                }
+            }
+            out.add((bestD * Step).toString())
+            if (out.size >= limit) break
+        }
+        return out.toString()
+    }
+
+    private fun luma(bitmap: Bitmap, sw: Int, sh: Int): FloatArray {
         val w = bitmap.width
         val h = bitmap.height
         val pixels = IntArray(w * h)
@@ -165,52 +256,24 @@ internal object GlassProbe {
         return out
     }
 
-    private fun analyse(frames: List<Pair<Int, FloatArray>>, seen: Int, w: Int, h: Int) {
-        val sorted = frames.sortedBy { it.first }
-        if (sorted.size < 8) {
-            AppLog.i("glass", "闪烁探针 采集太少（${sorted.size}/$seen 帧），跳过")
-            return
-        }
-        var adjacent = 0.0
-        var adjacentN = 0
-        var parity = 0.0
-        var parityN = 0
-        for (i in 2 until sorted.size) {
-            val (i0, a) = sorted[i]
-            val (i1, b) = sorted[i - 1]
-            val (i2, c) = sorted[i - 2]
-            if (i0 - i1 == 1) {
-                adjacent += meanAbsDiff(a, b)
-                adjacentN += 1
-            }
-            if (i0 - i2 == 2) {
-                parity += meanAbsDiff(a, c)
-                parityN += 1
-            }
-        }
-        if (adjacentN == 0 || parityN == 0) {
-            AppLog.i("glass", "闪烁探针 没有连续帧对（采集 ${sorted.size}/$seen），跳过")
-            return
-        }
-        val dAdj = adjacent / adjacentN
-        val dPar = parity / parityN
-        val ratio = if (dAdj > 1e-4) dPar / dAdj else -1.0
-        val gaps = sorted.zipWithNext { a, b -> b.first - a.first }
-        val step = if (gaps.isEmpty()) 0 else gaps.sorted()[gaps.size / 2]
-        AppLog.i(
-            "glass",
-            "闪烁探针 区域=${w}x$h 采集 ${sorted.size}/$seen 帧（步长中位 $step，" +
-                "连续对 $adjacentN / 隔两帧对 $parityN）：" +
-                "相邻差 ${f2(dAdj)} 同奇偶差 ${f2(dPar)} 交替比 ${f2(ratio)}" +
-                "（≈2 平滑 / ≈0 逐帧交替；步长必须=1 才作数）",
-        )
-    }
-
     private fun meanAbsDiff(a: FloatArray, b: FloatArray): Double {
         val n = minOf(a.size, b.size)
         if (n == 0) return 0.0
         var s = 0.0
         for (i in 0 until n) s += kotlin.math.abs(a[i] - b[i])
+        return s / n
+    }
+
+    /** d[i] 与 d[i-1] 的符号一致性：正 = 同向（平滑），负 = 来回跳。 */
+    private fun signCorr(prev: FloatArray, mid: FloatArray, cur: FloatArray): Double {
+        val n = minOf(prev.size, mid.size, cur.size)
+        if (n == 0) return 0.0
+        var s = 0.0
+        for (i in 0 until n) {
+            val d1 = cur[i] - mid[i]
+            val d0 = mid[i] - prev[i]
+            s += kotlin.math.sign(d1 * d0)
+        }
         return s / n
     }
 
