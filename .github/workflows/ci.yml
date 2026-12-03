@@ -147,12 +147,39 @@ jobs:
           set -o pipefail
           ./gradlew assembleDebug --stacktrace 2>&1 | tee build.log
 
+      # 不可调试的那个包（测真实性能用）。`continue-on-error`：它挂了不能连累 debug 包发布。
+      - name: 出 release 包（不可调试）
+        if: steps.probe.outputs.ready == 'true' && success()
+        continue-on-error: true
+        env:
+          TAVERN_VERSION_CODE: ${{ github.run_number }}
+          TAVERN_BUILD_ID: ${{ github.sha }}
+        run: |
+          set -o pipefail
+          ./gradlew assembleRelease --stacktrace 2>&1 | tee release.log
+
+      # 两个包归一到一个目录，release 步骤只认这个目录（少写一堆 glob）。
+      - name: 收集 APK
+        if: steps.probe.outputs.ready == 'true' && success()
+        run: |
+          set +e
+          mkdir -p out
+          cp app/build/outputs/apk/debug/*.apk out/app-debug.apk
+          if ls app/build/outputs/apk/release/*.apk >/dev/null 2>&1; then
+            cp app/build/outputs/apk/release/*.apk out/app-release.apk
+            echo "== release 包也有了 =="
+          else
+            echo "::warning::release 包没出来（看上面那步的日志），这次只发 debug"
+          fi
+          ls -l out
+          exit 0
+
       # 冒烟：把"签的是不是那把固定钥匙""versionCode 有没有递增"打进日志。
       # 工具路径在各版本 runner 上会变，找不到就降级成 warning，不要让诊断步骤挡住出包。
       - name: 核对签名与 versionCode（冒烟）
         if: steps.probe.outputs.ready == 'true' && success()
         run: |
-          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          APK=out/app-debug.apk
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           AAPT2=$(ls "$SDK"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)
           APKSIGNER=$(ls "$SDK"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
@@ -189,7 +216,7 @@ jobs:
         if: steps.probe.outputs.ready == 'true' && success()
         run: |
           set +e
-          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          APK=out/app-debug.apk
           SHA256=$(sha256sum "$APK" | cut -d' ' -f1)
           BUILD_ID=$(python3 -c 'import sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);print(next((n for n in z.namelist() if n.endswith(".dex") and sys.argv[2].encode() in z.read(n)),""))' "$APK" "${GITHUB_SHA:0:7}" 2>/dev/null)
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -217,7 +244,7 @@ jobs:
           tag_name: apk-latest
           name: 最新 debug APK
           prerelease: true
-          files: app/build/outputs/apk/debug/*.apk
+          files: out/*.apk
           body: |
             每次 main 构建成功后覆盖。手机浏览器打开本页即可下载安装。
 
@@ -237,7 +264,7 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: 回退点 ${{ github.ref_name }}
           prerelease: true
-          files: app/build/outputs/apk/debug/*.apk
+          files: out/*.apk
           body: |
             钉死的 APK（后续构建不会覆盖这里）。出问题时回装这一版。
 

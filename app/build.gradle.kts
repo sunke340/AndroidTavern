@@ -57,6 +57,21 @@ android {
             applicationIdSuffix = ".debug"
             signingConfig = signingConfigs.getByName("debugFixed")
         }
+        // 交付用：**不可调试**，其余与 debug 完全一样（不 minify，`BUILD_ID` 照旧）。
+        //
+        // 为什么要有它：debug 包在真机上是"解释执行 + JIT"，系统**不做 AOT 编译**，
+        // 组合/测量这类 CPU 活会慢好几倍。2026-12-03 真机实测：一个 **2 条气泡**的空会话
+        // 首次进入都要 45–51ms 测量、7 条要 149ms —— 这台是天玑 9400，数字不合理，
+        // 里面有一大块是 debug 的账。用它才量得到真实成本，也才是能交付的包。
+        release {
+            // ⚠️ 故意沿用 `.debug` 后缀：包名必须和现在装的一致才能**覆盖升级**，
+            // 否则用户的数据（会话/卡/日志）全丢。等这一批验收完、确认可以换包名再改。
+            applicationIdSuffix = ".debug"
+            signingConfig = signingConfigs.getByName("debugFixed")
+            isMinifyEnabled = false
+            isShrinkResources = false
+            isDebuggable = false
+        }
     }
 
     // 原来这里有一行模板遗留的 `resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"`：
