@@ -50,12 +50,16 @@ internal object GlassProbe {
     /** 排查总开关：出结论后置 false。 */
     private const val Enabled = true
 
-    private var armed = true
+    /** 0 = 还没开始；1 = 运动段抓完、等静止对照；2 = 全部完成。 */
+    private var phase = 0
 
     /** 玻璃区在窗口里的位置（由 `ChatScreen` 的输入区上报）。 */
     var rectInWindow: Rect? = null
 
     private const val TargetFrames = 72
+
+    /** 静止对照的帧数：用来排除"PixelCopy 自己在两块缓冲间交替"这种采集假象。 */
+    private const val StaticFrames = 24
     private const val MaxFrames = 240
     private const val MaxMillis = 4_000L
     private const val MaxInFlight = 3
@@ -63,8 +67,9 @@ internal object GlassProbe {
     /** 亮度取样步长（每 [Step] 个像素取一个）。 */
     private const val Step = 2
 
-    suspend fun runOnce(view: View) {
-        if (!Enabled || !armed) return
+    /** 滑动开始：抓运动段。 */
+    suspend fun onScrollStart(view: View) {
+        if (!Enabled || phase != 0) return
         val rect = rectInWindow ?: return
         if (rect.width() < 64 || rect.height() < 32) return
         // 只取玻璃区中间 60%×70%：用户说的就是中间；也把每帧拷贝量降下来，才追得上 120Hz。
@@ -73,22 +78,46 @@ internal object GlassProbe {
         val core = Rect(rect.left + ix, rect.top + iy, rect.right - ix, rect.bottom - iy)
         if (core.width() < 64 || core.height() < 32) return
         val window = view.context.findActivity()?.window ?: return
-        armed = false
-        runCatching { capture(window, core) }.onFailure { e ->
+        phase = 1
+        runCatching { capture(window, core, TargetFrames, "运动") }.onFailure { e ->
             if (e is kotlinx.coroutines.CancellationException) throw e
             AppLog.e("glass", "闪烁探针失败 ${e.javaClass.simpleName}", e)
         }
     }
 
-    private suspend fun capture(window: Window, rect: Rect) {
+    /**
+     * 滑动结束：抓一段**静止对照**。
+     *
+     * 为什么要这一段：`PixelCopy` 取的是窗口合成后的画面，如果它自己在两块缓冲之间交替，
+     * 会造出"逐帧交替"的假象。静止时真实画面不变，这时还算出交替就是采集的问题；
+     * 算不出来，运动段那个 −0.33 的反相关就是真的。
+     */
+    suspend fun onScrollEnd(view: View) {
+        if (!Enabled || phase != 1) return
+        phase = 2
+        val rect = rectInWindow ?: return
+        if (rect.width() < 64 || rect.height() < 32) return
+        val ix = (rect.width() * 0.2f).toInt()
+        val iy = (rect.height() * 0.15f).toInt()
+        val core = Rect(rect.left + ix, rect.top + iy, rect.right - ix, rect.bottom - iy)
+        if (core.width() < 64 || core.height() < 32) return
+        val window = view.context.findActivity()?.window ?: return
+        kotlinx.coroutines.delay(300) // 等惯性滑完
+        runCatching { capture(window, core, StaticFrames, "静止对照") }.onFailure { e ->
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            AppLog.e("glass", "闪烁探针失败 ${e.javaClass.simpleName}", e)
+        }
+    }
+
+    private suspend fun capture(window: Window, rect: Rect, target: Int, label: String) {
         val w = rect.width()
         val h = rect.height()
         val handler = Handler(Looper.getMainLooper())
-        val shots = ArrayList<Pair<Int, Bitmap>>(TargetFrames)
+        val shots = ArrayList<Pair<Int, Bitmap>>(target)
         val inFlight = intArrayOf(0)
         var frame = 0
         val startedAt = SystemClock.elapsedRealtime()
-        while (shots.size < TargetFrames &&
+        while (shots.size < target &&
             frame < MaxFrames &&
             SystemClock.elapsedRealtime() - startedAt < MaxMillis
         ) {
@@ -125,7 +154,7 @@ internal object GlassProbe {
         }
         val sorted = shots.sortedBy { it.first }
         // 取像素 + 统计都放后台：`getPixels` 每帧几十万像素，放主线程会把被测量的帧拖慢。
-        val line = withContext(Dispatchers.Default) { analyse(sorted, frame, w, h) }
+        val line = withContext(Dispatchers.Default) { analyse(sorted, frame, w, h, label) }
         AppLog.i("glass", line)
         sorted.forEach { runCatching { it.second.recycle() } }
     }
@@ -135,8 +164,9 @@ internal object GlassProbe {
         seen: Int,
         w: Int,
         h: Int,
+        label: String,
     ): String {
-        if (shots.size < 8) return "闪烁探针 采集太少（${shots.size}/$seen 帧），跳过"
+        if (shots.size < 8) return "闪烁探针[$label] 采集太少（${shots.size}/$seen 帧），跳过"
         val sw = w / Step
         val sh = h / Step
         val lum = ArrayList<Pair<Int, FloatArray>>(shots.size)
@@ -162,7 +192,7 @@ internal object GlassProbe {
             }
         }
         if (adjacentN == 0 || parityN == 0) {
-            return "闪烁探针 没有连续帧对（采集 ${lum.size}/$seen），跳过"
+            return "闪烁探针[$label] 没有连续帧对（采集 ${lum.size}/$seen），跳过"
         }
         val dAdj = adjacent / adjacentN
         val dPar = parity / parityN
@@ -171,7 +201,7 @@ internal object GlassProbe {
         val gaps = lum.zipWithNext { x, y -> y.first - x.first }
         val step = if (gaps.isEmpty()) 0 else gaps.sorted()[gaps.size / 2]
         val shifts = shiftSeries(lum, sh, limit = 18)
-        return "闪烁探针 区域=${w}x$h 采集 ${lum.size}/$seen 帧" +
+        return "闪烁探针[$label] 区域=${w}x$h 采集 ${lum.size}/$seen 帧" +
             "（步长中位 $step，连续对 $adjacentN / 隔两帧对 $parityN）：" +
             "相邻差 ${f2(dAdj)} 同奇偶差 ${f2(dPar)} 交替比 ${f2(ratio)} 反相关 ${f2(anti)}" +
             "（交替比≈2 平滑 / ≈0 逐帧交替；步长必须=1 才作数）" +
@@ -202,7 +232,7 @@ internal object GlassProbe {
             val b = profiles[i]
             var best = -2.0
             var bestD = 0
-            for (d in -6..6) {
+            for (d in -20..20) {
                 var sum = 0.0
                 var sa = 0.0
                 var sb = 0.0

@@ -241,9 +241,14 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
     // ⚠️ `LocalView.current` 是 @Composable 读，必须在组合期拿好再传进协程
     // （第一版写在 LaunchedEffect 里面，CI 直接报 "Composable invocations can only happen ..."）。
     val probeView = LocalView.current
+    // ⚠️ 抓帧不能挂在 LaunchedEffect(isScrollInProgress) 里直接跑：那个 effect 在滑动状态一变
+    // 就会被取消，抓一半就断。用页面级的 scope 起，抓完为止。
+    val probeScope = rememberCoroutineScope()
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) {
-            GlassProbe.runOnce(probeView)
+            probeScope.launch { GlassProbe.onScrollStart(probeView) }
+        } else {
+            probeScope.launch { GlassProbe.onScrollEnd(probeView) }
         }
     }
 
