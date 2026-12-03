@@ -9,8 +9,8 @@
 ## 30 秒
 
 - **问题**：液态玻璃（聊天页**输入胶囊**）下方有消息滑过时，折射会**轻微闪烁**。
-- **代码 / 最新包**：`apk-m299`（**修法候选**：模糊挪到磨砂图层自己的分辨率上）。
-  m296（全分辨率）、m297（关折射）都已排除，m298（关模糊）确认"完全顺滑"→ 锁定模糊。
+- **代码 / 最新包**：`apk-m300`（**修法候选**：模糊改由 AGSL 固定抽头卷积）。
+  m296/m297/m298/m299 逐项排除后，定位到"系统模糊本身不是平移不变的"。
 - **已经排除的**（都有真机数据）：
   1. **不是逐帧交替**：120Hz 逐帧探针（74/74 帧、步长 1）在**慢速**滑动下测得
      `交替比 1.59 / 反相关 +0.22` —— 相邻帧变化**同向**，是平滑推进。
@@ -29,9 +29,11 @@
 - **已定位（`apk-m298`）**：关掉模糊后"文字滚动完全顺滑" → **问题就在模糊这一段**。
   机制：Skia 大 sigma 模糊是"降采样→盒式模糊→升采样"的近似，降采样网格固定在空间里，
   内容在它下面滑 ⇒ 糊块轻微变形（见 pitfalls）。
-- **修法候选（`apk-m299`）**：模糊挂到**磨砂图层**上（1/FrostScale 分辨率，sigma 同比例缩），
-  放大时双线性升采样。成本降到 1/16。判据：磨砂观感不变 + 滚动不再变。
-  兜底方案：在 AGSL 里用固定偏移自采样做高斯（真正平移不变）。
+- **`apk-m299` 已否**：模糊挪到 1/4 图层（sigma÷4）→ 照旧闪、观感没变 ⇒ 与位置/sigma 无关。
+- **用户判断（关键）**：同一段内容、同一块玻璃、只是相对位置变了，糊块颜色不该变 —— 配合
+  "静止稳、一动就变"，结论是**系统模糊不是平移不变的**。
+- **修法候选（`apk-m300`）**：AGSL 里固定偏移 9 抽头卷积（`LiquidGlass.kt::sampleBlurred`），
+  采样点钉在玻璃节点坐标系 ⇒ 内容平移时输出严格平移。代价：每像素 9 次采样，盯 `滚动帧统计`。
 - **别再做的事**：拿 `GlassProbe` 的交替比/反相关当判据 —— 玻璃区太平，位移估不出来，
   静止对照测出 13.52 比运动段 8.43 还大（见 pitfalls）。
 
@@ -49,7 +51,8 @@
 | `apk-m296` | `FrostScale` 4 → **1**（全分辨率重录、不放大）+ 磨砂重录耗时 + 滚动帧统计 | ❌ 照旧闪 → 分辨率不是主因；顺带量到"record 每段只跑 3 次" |
 | `apk-m297` | 胶囊 `refraction = 0`（模糊/面/高光照旧），`FrostScale` 退回 4 | ❌ 还是闪 → 折射位移排除 |
 | `apk-m298` | 胶囊"清晰窗口"：`FrostScale=1` + 折射 0 + `blurRadius=0` | ✅ 完全顺滑 → **锁定模糊** |
-| `apk-m299` | 模糊挪到磨砂图层（1/FrostScale 分辨率，sigma÷4） | 当前修法候选 |
+| `apk-m299` | 模糊挪到磨砂图层（1/FrostScale 分辨率，sigma÷4） | ❌ 照旧闪、观感没变 |
+| `apk-m300` | 模糊改由 AGSL 固定 9 抽头卷积 | 当前修法候选 |
 
 ## 测量工具（这一轮建的，能复用）
 
@@ -147,7 +150,8 @@
 
 | 文件 | 内容 |
 |---|---|
-| `app/src/main/kotlin/app/tavern/Glass.kt` | `FrostScale = 4f`；`recordFrostOf` 给图层挂 `BlurEffect`（sigma÷FrostScale，`BlurOnFrostLayer`）；`GlassSurface` 的 `blurRadius` 参数保留但图层糊了就不再糊第二遍 |
+| `app/src/main/kotlin/app/tavern/Glass.kt` | `FrostScale = 4f`；`BlurInShader=true`（节点/图层都不挂系统模糊，改由 AGSL 算）；pad 按 1.8σ 外扩 |
+| `app/src/main/kotlin/app/tavern/LiquidGlass.kt` | `sampleBlurred()`：固定偏移 9 抽头卷积 + `uBlurSigma` uniform |
 | `app/src/main/kotlin/app/tavern/LiquidGlass.kt` | AGSL 着色器：`uContent` = **放大后的磨砂**（不是实时内容！）、`sdfNormal` 算 4 次 SDF |
 | `app/src/main/kotlin/app/tavern/DetailPage.kt` | `GlassDetailScaffold`：内容直接上屏 + `recordFrostOf` |
 | `app/src/main/kotlin/app/tavern/GlassProbe.kt` | 探针（`Enabled = true`）+ `FrostCostWatch`（磨砂重录耗时，m296 加）；出结论后两个一起关掉 |
@@ -156,7 +160,8 @@
 
 ## 回退点
 
-- **`apk-m299`** ＝当前修法候选：模糊在磨砂图层上。
+- **`apk-m300`** ＝当前修法候选：AGSL 卷积模糊。
+- **`apk-m299`** ＝图层模糊（已否）。
 - **`apk-m298`** ＝清晰窗口对照（已锁定模糊）。
 - **`apk-m297`** ＝关折射（已否）。
 - **`apk-m296`** ＝分辨率对照（已否）：`FrostScale=1`。

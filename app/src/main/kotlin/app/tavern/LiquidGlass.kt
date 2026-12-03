@@ -166,6 +166,35 @@ uniform float  uRimMode;
 uniform float4 uTint;
 // 1 = 形状由这段 SDF 定义（形状外 alpha=0）；0 = 交给祖先 clip（四角不一致的形状）。
 uniform float  uMask;
+// 模糊 sigma（节点像素）。0 = 不糊（磨砂已经糊过了 / 对照包）。
+uniform float  uBlurSigma;
+
+// 模糊在**这里**做：固定偏移采样 = 真正的卷积，对内容平移严格不变。
+//
+// 为什么不能用系统模糊（`Modifier.blur` / `BlurEffect`）：它对大 sigma 是"降采样 → 盒式模糊 →
+// 升采样"的近似，降采样网格钉死在空间里。内容在它下面滑时，等于"移动的图像过一张固定的粗网格"，
+// 结果不是原图的平移 —— 观感就是"黑/白糊块随内容轻微变化"（`apk-m298` 关掉模糊就完全顺滑，
+// `apk-m299` 把模糊挪到 1/4 图层上仍照旧，说明与位置/sigma 无关，就是这套近似本身）。
+//
+// 9 抽头：中心 0.2 + 一圈 8 个各 0.1（半径 1.15σ，等效 sigma ≈ 1.03σ）。源图本来就是 1/4 分辨率
+// 放大上来的（很平），环形核足够，不会出条带。
+half4 sampleBlurred(float2 p) {
+    if (uBlurSigma < 0.5) {
+        return uContent.eval(p);
+    }
+    float s = uBlurSigma * 1.15;
+    float d = s * 0.7071;
+    half4 acc = uContent.eval(p) * half(0.2);
+    acc += uContent.eval(p + float2(s, 0.0)) * half(0.1);
+    acc += uContent.eval(p - float2(s, 0.0)) * half(0.1);
+    acc += uContent.eval(p + float2(0.0, s)) * half(0.1);
+    acc += uContent.eval(p - float2(0.0, s)) * half(0.1);
+    acc += uContent.eval(p + float2(d, d)) * half(0.1);
+    acc += uContent.eval(p - float2(d, d)) * half(0.1);
+    acc += uContent.eval(p + float2(d, -d)) * half(0.1);
+    acc += uContent.eval(p - float2(d, -d)) * half(0.1);
+    return acc;
+}
 
 float sdRoundRect(float2 p, float2 hs, float r) {
     float2 q = abs(p) - hs + r;
@@ -199,7 +228,7 @@ half4 main(float2 fragCoord) {
 
     float2 offset = n * (band * inside * uRefraction * 22.0);
 
-    half4 base = uContent.eval(fragCoord + offset);
+    half4 base = sampleBlurred(fragCoord + offset);
     if (uDispersion > 0.001) {
         half4 cr = uContent.eval(fragCoord + offset * (1.0 + uDispersion));
         half4 cb = uContent.eval(fragCoord + offset * (1.0 - uDispersion));
@@ -293,6 +322,8 @@ internal fun applyLiquidGlassUniforms(
     spec: LiquidGlassSpec,
     /** true = 形状由 SDF 的 alpha 定义（四角一致时才允许）；false = 形状交给祖先 clip。 */
     maskToShape: Boolean,
+    /** 模糊 sigma（节点像素）；0 = 不在着色器里糊（磨砂图层已经糊过，或者是对照包）。 */
+    blurSigmaPx: Float = 0f,
 ) {
     val shader = handle.shader
     shader.setFloatUniform("uNodeSize", nodeSize.width.toFloat(), nodeSize.height.toFloat())
@@ -313,6 +344,7 @@ internal fun applyLiquidGlassUniforms(
     shader.setFloatUniform("uRimMode", if (spec.rimBottomOnly) 1f else 0f)
     shader.setFloatUniform("uTint", tint.red, tint.green, tint.blue, tintAlpha)
     shader.setFloatUniform("uMask", if (maskToShape) 1f else 0f)
+    shader.setFloatUniform("uBlurSigma", blurSigmaPx)
 }
 
 /** 用同一个着色器包一层新的 effect（很轻；着色器本体不重建）。 */

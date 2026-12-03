@@ -61,6 +61,18 @@ import kotlinx.coroutines.launch
 internal val GlassBlur = 12.dp
 
 /**
+ * 模糊交给**着色器**做（`apk-m300`）。
+ *
+ * 原因见 `LiquidGlass.kt` 的 `sampleBlurred`：系统模糊对大 sigma 是"降采样→盒式→升采样"的近似，
+ * 网格固定在空间里，移动的内容过它会被"重新采样"，糊块颜色因此轻微变化（用户 2026-12-03 的判断：
+ * 同一段内容、同一块玻璃，只是相对位置变了，颜色不该变）。着色器里固定偏移采样是真正的卷积。
+ *
+ * 打开时：玻璃节点不再挂 `Modifier.blur`，磨砂图层也不挂 `RenderEffect`，模糊只在这段 AGSL 里算。
+ * 兜底（着色器不可用 / 老系统）仍然走系统模糊。
+ */
+private const val BlurInShader = true
+
+/**
  * 模糊放在**磨砂图层自己的分辨率**上，而不是"放大到整屏之后再糊"（`apk-m299`，对照→候选定稿）。
  *
  * 为什么：`apk-m298` 把模糊关掉之后，用户确认"发送框里的文字滚动完全顺滑" —— 说明"黑/白糊块
@@ -71,10 +83,11 @@ internal val GlassBlur = 12.dp
  * 变形（不是纯平移）。把模糊挪到 1/4 分辨率上（sigma 12dp/4 = 3dp）后再放大，降采样因子跟着
  * 变小、网格也变粗，理论上这股"网格痕迹"会弱得多，同时模糊成本降到 1/16。
  *
- * 若这版仍然闪，下一步只能在 AGSL 里自己做定拍高斯（在玻璃节点坐标系里固定偏移采样——那才是
- * 真正平移不变的卷积）。
+ * **结论：m299 照旧闪、观感也没变** —— 与"糊在哪一层/sigma 多大"无关，就是系统模糊那套近似本身。
+ * 于是 `apk-m300` 改由着色器自己做 9 抽头卷积（见 `LiquidGlass.kt` 的 `sampleBlurred`），
+ * 这个常量留着当兜底开关（打开 = 回到图层模糊）。
  */
-private const val BlurOnFrostLayer = true
+private const val BlurOnFrostLayer = false
 
 /**
  * 降采样倍数：内容层按 1/[FrostScale] 录一份小层，放大时的线性插值就是"糊"。
@@ -279,6 +292,7 @@ private class LiquidEffectCache {
     private var builtFace: Color? = null
     private var builtMask = false
     private var builtGeneration = -1
+    private var builtBlurSigma = -1f
 
     fun noteLayerSize(size: IntSize) {
         if (size == layerSize) return
@@ -306,6 +320,7 @@ private class LiquidEffectCache {
         spec: LiquidGlassSpec,
         maskToShape: Boolean,
         generation: Int,
+        blurSigmaPx: Float = 0f,
     ): ComposeRenderEffect? {
         if (failed) return null
         // 逐字段比，不拼 key 对象：这条会在**每次绘制**跑（十几块玻璃 × 120Hz），别在这儿分配。
@@ -313,7 +328,7 @@ private class LiquidEffectCache {
         if (
             builtGeneration == generation && builtSize == layerSize && builtShape == shape &&
             builtSpec === spec && builtTint == tint && builtTintAlpha == tintAlpha &&
-            builtFace == faceColor && builtMask == maskToShape
+            builtFace == faceColor && builtMask == maskToShape && builtBlurSigma == blurSigmaPx
         ) {
             return effect
         }
@@ -345,6 +360,7 @@ private class LiquidEffectCache {
             faceColor = faceColor,
             spec = spec,
             maskToShape = maskToShape,
+            blurSigmaPx = blurSigmaPx,
         )
         // 换一个轻量 wrapper：保证渲染节点这次取到新 effect（着色器本体不重建）。
         effect = liquidGlassEffect(shader)
@@ -356,6 +372,7 @@ private class LiquidEffectCache {
         builtTintAlpha = tintAlpha
         builtFace = faceColor
         builtMask = maskToShape
+        builtBlurSigma = blurSigmaPx
         return effect
     }
 }
@@ -446,7 +463,10 @@ fun GlassSurface(
     val palette = LocalTavernPalette.current
     val surface = MaterialTheme.colorScheme.surface
     val density = LocalDensity.current
-    val pad = with(density) { blurRadius.roundToPx() }
+    // 着色器模糊的抽头最远到 1.15σ·√2 ≈ 1.63σ，外扩得比 σ 更大，否则边缘会采到节点外（发暗）
+    val pad = with(density) {
+        if (BlurInShader) (blurRadius * 1.8f).roundToPx() else blurRadius.roundToPx()
+    }
     var nodeOrigin by remember { mutableStateOf(Offset.Zero) }
 
     // 液态玻璃：把这条磨砂层当"底片"喂给着色器，边缘做真折射。
@@ -461,6 +481,8 @@ fun GlassSurface(
     val spec = liquid
     val liquidOn = glass && frost != null && spec != null && glassSupported && !shaderFailed
     val effectCache = remember { LiquidEffectCache() }
+    // 着色器模糊的 sigma（节点像素）
+    val blurSigmaPx = with(density) { blurRadius.toPx() }
 
     // 诊断（2026-11-24）：非默认档（页头带 / 弹层）到底有没有跑着色器、参数是多少。
     // 真机没有 logcat，只能靠日志事后区分"改了参数没感觉"和"根本没生效"。
@@ -605,6 +627,7 @@ fun GlassSurface(
                                                 spec = glassSpec,
                                                 maskToShape = uniformCorners,
                                                 generation = generation,
+                                                blurSigmaPx = if (BlurInShader) blurSigmaPx else 0f,
                                             )
                                             if (built == null) shaderFailed = true
                                             built
@@ -617,8 +640,14 @@ fun GlassSurface(
                 ) {
                     Canvas(
                         Modifier.fillMaxSize().then(
-                            // 图层已经糊过了就不再糊第二遍（[BlurOnFrostLayer]）
-                            if (BlurOnFrostLayer) Modifier else Modifier.blur(blurRadius),
+                            when {
+                                // 着色器自己糊（`apk-m300`），节点上不再挂模糊
+                                BlurInShader && liquidOn -> Modifier
+                                // 图层已经糊过了就不再糊第二遍（[BlurOnFrostLayer]）
+                                BlurOnFrostLayer -> Modifier
+                                // 兜底路径（老系统 / 着色器失败）：仍是系统模糊
+                                else -> Modifier.blur(blurRadius)
+                            },
                         ),
                     ) {
                         val origin = nodeOrigin - contentOrigin()
