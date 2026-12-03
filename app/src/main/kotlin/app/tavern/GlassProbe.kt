@@ -12,6 +12,7 @@ import android.view.PixelCopy
 import android.view.View
 import android.view.Window
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.unit.IntSize
 import app.tavern.data.log.AppLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -314,4 +315,61 @@ internal object GlassProbe {
         is ContextWrapper -> baseContext.findActivity()
         else -> null
     }
+}
+
+/**
+ * 磨砂层**每帧重录耗时**的看门人（`apk-m296` 起，纯诊断）。
+ *
+ * 为什么需要它：`FrostScale` 从 4 降到 1 是"去掉 1/N 栅格化"的对照实验，代价是磨砂层面积 ×16。
+ * 只问"闪不闪"不足以决定这个代价能不能接受，所以同一版把每帧 `recordFrostOf` 的耗时段成
+ * 窗口打出来：`tag=glass 磨砂重录[窗口] 帧=N 平均=…ms 最长=…ms 层=WxH scale=…`。
+ *
+ * - 每满 1 秒或滚动结束时汇总一行（120Hz 下逐帧记会自己把日志写爆）；
+ * - 只在真的录过（帧数 > 0）时才打；
+ * - 结论出来跟着 [GlassProbe] 一起关掉（`Enabled = false`）。
+ */
+internal object FrostCostWatch {
+
+    /** 诊断开关：查完置 false。 */
+    private const val Enabled = true
+
+    private var frames = 0
+    private var totalMs = 0.0
+    private var maxMs = 0.0
+    private var layerW = 0
+    private var layerH = 0
+    private var windowStartedAt = 0L
+
+    /** 每录完一帧叫一次（`DetailPage` 的 `drawWithContent` 里）。
+     *
+     * 名字刻意不叫 `record`：`tools/check-ui-invariants.sh` 的 INV-04 会把所有 `.record(` +
+     * 两个顶层逗号当成"四参数 GraphicsLayer.record"（那是真陷阱，不能放松判据），
+     * 这里换个名字比放宽检查划算。
+     */
+    fun add(ms: Double, contentSize: IntSize) {
+        if (!Enabled) return
+        if (frames == 0) windowStartedAt = SystemClock.elapsedRealtime()
+        frames += 1
+        totalMs += ms
+        if (ms > maxMs) maxMs = ms
+        // 层尺寸跟 `recordFrostOf` 的算法一致（整数除法），日志里能直接看出这一版是不是全分辨率
+        layerW = (contentSize.width / FrostScale).toInt().coerceAtLeast(1)
+        layerH = (contentSize.height / FrostScale).toInt().coerceAtLeast(1)
+        if (SystemClock.elapsedRealtime() - windowStartedAt >= 1_000L) flush("1s")
+    }
+
+    /** 汇总并清空当前窗口；滚动结束时由 `ChatScreen` 主动叫一次，尾巴不会丢。 */
+    fun flush(reason: String) {
+        if (!Enabled || frames == 0) return
+        AppLog.i(
+            "glass",
+            "磨砂重录[$reason] 帧=$frames 平均=${oneDecimal(totalMs / frames)}ms " +
+                "最长=${oneDecimal(maxMs)}ms 层=${layerW}x${layerH} scale=$FrostScale",
+        )
+        frames = 0
+        totalMs = 0.0
+        maxMs = 0.0
+    }
+
+    private fun oneDecimal(v: Double): Double = (v * 10.0).toLong() / 10.0
 }

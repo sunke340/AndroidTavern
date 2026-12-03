@@ -195,6 +195,7 @@ fun GlassDetailScaffold(
                             // 这里的 lambda 按原始坐标画，1/FrostScale 的缩放由 recordFrostOf 加。
                             // 小层必须是实心的：先铺底色，否则弹层 / 底栏采到透明底片会被染黑。
                             val fullSize = size
+                            val startedNs = System.nanoTime()
                             Trace.beginSection("glass.frost")
                             try {
                                 recordFrostOf(frost, fullSize.toIntSize()) {
@@ -203,6 +204,11 @@ fun GlassDetailScaffold(
                                 }
                             } finally {
                                 Trace.endSection()
+                                // 重录耗时（`apk-m296` 的 FrostScale=1 对照要算账，见 FrostCostWatch）
+                                FrostCostWatch.add(
+                                    (System.nanoTime() - startedNs) / 1_000_000.0,
+                                    fullSize.toIntSize(),
+                                )
                             }
                         }
                     },

@@ -245,10 +245,36 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
     // 就会被取消，抓一半就断。用页面级的 scope 起，抓完为止。
     val probeScope = rememberCoroutineScope()
     LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            probeScope.launch { GlassProbe.onScrollStart(probeView) }
-        } else {
+        if (!listState.isScrollInProgress) {
             probeScope.launch { GlassProbe.onScrollEnd(probeView) }
+            // 滚动结束：把磨砂重录的尾巴汇总掉（`apk-m296` 的对照要算账）
+            FrostCostWatch.flush("滚动结束")
+            return@LaunchedEffect
+        }
+        probeScope.launch { GlassProbe.onScrollStart(probeView) }
+        // 滚动窗口的帧统计（`apk-m296`）：磨砂层改成全分辨率重录之后要付多少帧钱。
+        // 和转场那份统计同一套路（`PageStack`）：逐帧 `withFrameNanos`，最长间隔就是掉帧。
+        var lastNs = 0L
+        var maxGapMs = 0L
+        var frames = 0
+        val startedAt = SystemClock.elapsedRealtime()
+        try {
+            while (true) {
+                withFrameNanos { now ->
+                    if (lastNs != 0L) {
+                        val gapMs = (now - lastNs) / 1_000_000
+                        if (gapMs > maxGapMs) maxGapMs = gapMs
+                    }
+                    lastNs = now
+                    frames += 1
+                }
+            }
+        } finally {
+            // 滚动一整段结束（或被下一段打断）：和转场同口径，"最长帧"才是掉没掉帧
+            val elapsed = SystemClock.elapsedRealtime() - startedAt
+            if (frames > 0) {
+                AppLog.i("scroll", "滚动帧统计 用时=${elapsed}ms 帧=$frames 最长帧=${maxGapMs}ms")
+            }
         }
     }
 
