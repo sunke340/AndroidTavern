@@ -119,6 +119,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.semantics.contentDescription
@@ -234,6 +235,13 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
 
     // 列表状态提到这里：串流时要判断"是不是贴在底部"（只在底部才跟着抬画面）
     val listState = rememberLazyListState()
+    // 玻璃"逐帧闪烁"探针（`apk-m289`）：第一次滑动聊天列表时，用 PixelCopy 连抽 72 帧玻璃区
+    // （合成后的窗口画面，不经过相机），算"交替比"。每次进程只跑一次，抓完即收手。
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            GlassProbe.runOnce(LocalView.current)
+        }
+    }
 
 
     // 撤回会把列表削短：视口可能停在中段、下面留一片空白。这里收到一次性信号就贴底。
@@ -837,7 +845,21 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
                 } else {
                     Modifier
                 }
-                Box(Modifier.fillMaxWidth().then(inputWatch)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .then(inputWatch)
+                        // 玻璃闪烁探针要一块"玻璃区"的窗口坐标（`apk-m289`）
+                        .onGloballyPositioned { coords ->
+                            val b = coords.boundsInWindow()
+                            GlassProbe.rectInWindow = android.graphics.Rect(
+                                b.left.toInt(),
+                                b.top.toInt(),
+                                b.right.toInt(),
+                                b.bottom.toInt(),
+                            )
+                        },
+                ) {
                     ChatInputBar(
                         state = state,
                         viewModel = viewModel,
