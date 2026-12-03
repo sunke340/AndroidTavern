@@ -1638,12 +1638,6 @@ private fun ChatInputBar(
         )
     }
 
-    // 对照（`apk-m297`）：**关掉折射**，模糊/玻璃面/高光全照旧 —— 判"下方内容滑过时的轻微闪烁"
-    // 是不是折射位移采样造成的。m296 已经把"1/N 栅格化"排除掉，这一版只动这一个参数。
-    // `remember` 是必须的：`GlassSurface` 的着色器缓存按实例同一性判材质，重组时新建 data class
-    // 会让 uniform 每帧重写。
-    val capsuleSpec = remember { LiquidGlassSpec.Default.copy(refraction = 0f) }
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1665,10 +1659,6 @@ private fun ChatInputBar(
             shape = RoundedCornerShape(Radius.pill),
             // 输入区压在消息正文上，投影用半强度（用户 2026-11-24：阴影存在感有点强）
             shadowScale = 0.5f,
-            // `apk-m297` 对照：折射=0（见上面 capsuleSpec）
-            liquid = capsuleSpec,
-            // `apk-m298` 对照：模糊=0 —— 玻璃退化成"一块清晰窗口"，只剩图层重放与着色器采样
-            blurRadius = 0.dp,
             modifier = Modifier.weight(1f),
         ) {
             // 布局说明（2026-11-25 第四轮）：膨胀出来的**那一行只负责高度**，

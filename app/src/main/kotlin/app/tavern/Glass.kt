@@ -27,9 +27,11 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
+import android.os.Build
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
@@ -59,6 +61,22 @@ import kotlinx.coroutines.launch
 internal val GlassBlur = 12.dp
 
 /**
+ * 模糊放在**磨砂图层自己的分辨率**上，而不是"放大到整屏之后再糊"（`apk-m299`，对照→候选定稿）。
+ *
+ * 为什么：`apk-m298` 把模糊关掉之后，用户确认"发送框里的文字滚动完全顺滑" —— 说明"黑/白糊块
+ * 不停轻微变化"就是**模糊这一段**造成的（折射、分辨率、重录频率此前都已逐个排除）。
+ *
+ * 机制上的判断：Skia 的大 sigma 模糊是"降采样 → 三次盒式模糊 → 升采样"的近似，降采样网格
+ * **固定在空间里**、内容在自己下面滑，等价于"移动的图像过一张固定的粗网格"，于是糊块会轻微
+ * 变形（不是纯平移）。把模糊挪到 1/4 分辨率上（sigma 12dp/4 = 3dp）后再放大，降采样因子跟着
+ * 变小、网格也变粗，理论上这股"网格痕迹"会弱得多，同时模糊成本降到 1/16。
+ *
+ * 若这版仍然闪，下一步只能在 AGSL 里自己做定拍高斯（在玻璃节点坐标系里固定偏移采样——那才是
+ * 真正平移不变的卷积）。
+ */
+private const val BlurOnFrostLayer = true
+
+/**
  * 降采样倍数：内容层按 1/[FrostScale] 录一份小层，放大时的线性插值就是"糊"。
  *
  * ⚠️ `apk-m288` 从 8 降到 4，是为了查"内容在玻璃下方滑过时折射轻微闪烁"：
@@ -71,8 +89,8 @@ internal val GlassBlur = 12.dp
  *
  * **`apk-m296` 试过 1f（全分辨率、不放大）**：真机结论是**闪烁照旧** —— 分辨率排除。
  * `apk-m297` 又把胶囊的折射关掉：**还是闪** —— 折射位移排除。
- * 只剩模糊这一段没动过，所以 `apk-m298` 是"**清晰窗口**"对照：1f + 折射 0 + 胶囊 `blurRadius = 0`，
- * 玻璃退化成"一块清晰的窗口"。它要是不是完全顺滑，就说明问题在图层重放/采样本身。
+ * `apk-m298` 把模糊也关掉：用户确认"**完全顺滑**" —— 于是锁定模糊这一段（见 [BlurOnFrostLayer]，
+ * `apk-m299` 把模糊挪到图层自己的分辨率上）。
  *
  * 为什么要这一版：横向看别人的实现（Haze 的 `contentLayer.record { drawContentSafely() }`、
  * Backdrop 的 `layer.record(size)`）**都录全分辨率**，模糊作用在原始分辨率上；而"按 1/N 栅格化
@@ -83,7 +101,7 @@ internal val GlassBlur = 12.dp
  * 代价：磨砂层面积 ×16（整页 1260×2800）。所以这一版**同时**打了磨砂重录耗时与滚动帧统计，
  * 用来看"去掉 1/N 之后要付多少钱"（日志 `tag=glass 磨砂重录…`、`tag=scroll 滚动帧统计…`）。
  */
-internal var FrostScale = 1f
+internal var FrostScale = 4f
     private set
 
 /** 上一次打过日志的磨砂层尺寸（只在尺寸变化时报一次，不刷屏）。 */
@@ -181,6 +199,12 @@ internal fun DrawScope.recordFrostOf(
         size = frostSize,
     ) {
         scale(1f / FrostScale, 1f / FrostScale, pivot = Offset.Zero) { content() }
+    }
+    // 模糊挂在**图层**上：图层是 1/FrostScale 的，所以 sigma 也要按比例缩（见 [BlurOnFrostLayer]）。
+    // 只设一次：图层是 remember 出来的，重复赋值只会反复脏化图层。
+    if (BlurOnFrostLayer && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && frost.renderEffect == null) {
+        val sigma = GlassBlur.toPx() / FrostScale
+        frost.renderEffect = BlurEffect(radiusX = sigma, radiusY = sigma)
     }
 }
 
@@ -591,7 +615,12 @@ fun GlassSurface(
                             },
                         ),
                 ) {
-                    Canvas(Modifier.fillMaxSize().blur(blurRadius)) {
+                    Canvas(
+                        Modifier.fillMaxSize().then(
+                            // 图层已经糊过了就不再糊第二遍（[BlurOnFrostLayer]）
+                            if (BlurOnFrostLayer) Modifier else Modifier.blur(blurRadius),
+                        ),
+                    ) {
                         val origin = nodeOrigin - contentOrigin()
                         // 这个节点比玻璃面大一圈，所以先把 pad 加回来；小层是 1/FrostScale 的，换算过去。
                         translate(left = pad.toFloat(), top = pad.toFloat()) {

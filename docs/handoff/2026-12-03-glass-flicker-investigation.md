@@ -9,8 +9,8 @@
 ## 30 秒
 
 - **问题**：液态玻璃（聊天页**输入胶囊**）下方有消息滑过时，折射会**轻微闪烁**。
-- **代码 / 最新包**：`apk-m298`（对照：胶囊**清晰窗口** —— `FrostScale=1` + `refraction=0` + `blurRadius=0`）。
-  m296（全分辨率）与 m297（关折射）**都照旧闪**，已排除。稳定基线 `apk-m295`。
+- **代码 / 最新包**：`apk-m299`（**修法候选**：模糊挪到磨砂图层自己的分辨率上）。
+  m296（全分辨率）、m297（关折射）都已排除，m298（关模糊）确认"完全顺滑"→ 锁定模糊。
 - **已经排除的**（都有真机数据）：
   1. **不是逐帧交替**：120Hz 逐帧探针（74/74 帧、步长 1）在**慢速**滑动下测得
      `交替比 1.59 / 反相关 +0.22` —— 相邻帧变化**同向**，是平滑推进。
@@ -26,8 +26,12 @@
   （单次 0.0ms：`record` 只记绘制指令，栅格化在合成时）。详见 pitfalls。
 - **用户的关键描述（2026-12-03）**：磨砂里的内容**跟着滚动**，但**模糊后的像不是相对静止的** ——
   黑/白糊块不停轻微变化。→ 低通之后仍有东西在变，且与位移采样无关。
-- **正在验的一步（`apk-m298`）**：把模糊也拿掉（`blurRadius = 0`）→ 玻璃是**一块清晰窗口**。
-  判据：这扇窗户里的文字滚动**是否完全顺滑**。顺滑 → 模糊这一段；还是变 → 图层重放/采样本身。
+- **已定位（`apk-m298`）**：关掉模糊后"文字滚动完全顺滑" → **问题就在模糊这一段**。
+  机制：Skia 大 sigma 模糊是"降采样→盒式模糊→升采样"的近似，降采样网格固定在空间里，
+  内容在它下面滑 ⇒ 糊块轻微变形（见 pitfalls）。
+- **修法候选（`apk-m299`）**：模糊挂到**磨砂图层**上（1/FrostScale 分辨率，sigma 同比例缩），
+  放大时双线性升采样。成本降到 1/16。判据：磨砂观感不变 + 滚动不再变。
+  兜底方案：在 AGSL 里用固定偏移自采样做高斯（真正平移不变）。
 - **别再做的事**：拿 `GlassProbe` 的交替比/反相关当判据 —— 玻璃区太平，位移估不出来，
   静止对照测出 13.52 比运动段 8.43 还大（见 pitfalls）。
 
@@ -44,7 +48,8 @@
 | `apk-m295` | 回滚 m294 | 稳定基线（`FrostScale=4`） |
 | `apk-m296` | `FrostScale` 4 → **1**（全分辨率重录、不放大）+ 磨砂重录耗时 + 滚动帧统计 | ❌ 照旧闪 → 分辨率不是主因；顺带量到"record 每段只跑 3 次" |
 | `apk-m297` | 胶囊 `refraction = 0`（模糊/面/高光照旧），`FrostScale` 退回 4 | ❌ 还是闪 → 折射位移排除 |
-| `apk-m298` | 胶囊"清晰窗口"：`FrostScale=1` + 折射 0 + `blurRadius=0` | 当前对照：判模糊/图层重放 |
+| `apk-m298` | 胶囊"清晰窗口"：`FrostScale=1` + 折射 0 + `blurRadius=0` | ✅ 完全顺滑 → **锁定模糊** |
+| `apk-m299` | 模糊挪到磨砂图层（1/FrostScale 分辨率，sigma÷4） | 当前修法候选 |
 
 ## 测量工具（这一轮建的，能复用）
 
@@ -142,16 +147,17 @@
 
 | 文件 | 内容 |
 |---|---|
-| `app/src/main/kotlin/app/tavern/Glass.kt` | `FrostScale = 1f`（m298 对照）；`recordFrostOf` 全分辨率录制；`GlassSurface` 新增 `blurRadius`（默认 12dp，胶囊传 0） |
+| `app/src/main/kotlin/app/tavern/Glass.kt` | `FrostScale = 4f`；`recordFrostOf` 给图层挂 `BlurEffect`（sigma÷FrostScale，`BlurOnFrostLayer`）；`GlassSurface` 的 `blurRadius` 参数保留但图层糊了就不再糊第二遍 |
 | `app/src/main/kotlin/app/tavern/LiquidGlass.kt` | AGSL 着色器：`uContent` = **放大后的磨砂**（不是实时内容！）、`sdfNormal` 算 4 次 SDF |
 | `app/src/main/kotlin/app/tavern/DetailPage.kt` | `GlassDetailScaffold`：内容直接上屏 + `recordFrostOf` |
 | `app/src/main/kotlin/app/tavern/GlassProbe.kt` | 探针（`Enabled = true`）+ `FrostCostWatch`（磨砂重录耗时，m296 加）；出结论后两个一起关掉 |
-| `app/src/main/kotlin/app/tavern/ChatScreen.kt` | 输入区上报玻璃区窗口坐标 + 滑动触发探针 + 滚动帧统计；**胶囊 `capsuleSpec` + `blurRadius = 0`（m297/m298 对照）**；`ChatCostWatch = false` |
+| `app/src/main/kotlin/app/tavern/ChatScreen.kt` | 输入区上报玻璃区窗口坐标 + 滑动触发探针 + 滚动帧统计（对照用的 `capsuleSpec`/`blurRadius` 已撤）；`ChatCostWatch = false` |
 | `app/build.gradle.kts` | `release` 构建类型（不 minify、`isDebuggable=false`、沿用 `.debug` 包名后缀） |
 
 ## 回退点
 
-- **`apk-m298`** ＝当前对照包：胶囊清晰窗口（模糊 0）。
+- **`apk-m299`** ＝当前修法候选：模糊在磨砂图层上。
+- **`apk-m298`** ＝清晰窗口对照（已锁定模糊）。
 - **`apk-m297`** ＝关折射（已否）。
 - **`apk-m296`** ＝分辨率对照（已否）：`FrostScale=1`。
 - **`apk-m295`** ＝稳定基线：`FrostScale=4` + 探针在 + 玻璃观感正常。
