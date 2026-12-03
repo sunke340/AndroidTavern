@@ -572,7 +572,10 @@ private const val SlowFrameNs = 9_000_000L
  *
  * 所以组合和测量各量一笔：组合量在 `content(...)` 外层，测量量在内容最内层的 `Modifier.layout`。
  */
-private const val PageCostWatch = true
+// `apk-m287` 起**关掉**：这一轮定位完了（结论见接手卡）。
+// release 包实测 `页面布局 chat` 11–19ms、转场 8/8 次 35 帧 / 最长 8ms，不需要再常开。
+// 下次要查页面的组合/测量成本，把这里改回 true 即可（日志 tag=frame）。
+private const val PageCostWatch = false
 
 /** 超过这个时长才记（120Hz 一个 vsync 8.3ms，低于它的不值得占日志版面）。 */
 private const val PageCostWatchMs = 8L

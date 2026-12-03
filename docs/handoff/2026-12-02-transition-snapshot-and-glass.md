@@ -1,5 +1,8 @@
 # 接手卡 · 2026-12-02 · 转场快照已落地；剩下的是「组合成本」和「玻璃每帧成本」
 
+> ⚠️ **已被 [2026-12-03-release-build-and-transition-closeout.md](2026-12-03-release-build-and-transition-closeout.md) 取代**。
+> 本卡里的组合/测量数字**全部是 debug 包的账**（比 release 慢 8–15 倍），别再拿它当现状。
+
 > **本页是最新那份**（上一张 [2026-12-01-glass-and-prewarm.md](2026-12-01-glass-and-prewarm.md) 只作历史读）。
 > 规则 → [AGENTS.md](../../AGENTS.md) + [app/AGENTS.md](../../app/AGENTS.md)｜
 > 现状 → [status.md](../dev/status.md)｜坑 → [pitfalls.md](../dev/pitfalls.md)

@@ -268,6 +268,10 @@ jobs:
           body: |
             钉死的 APK（后续构建不会覆盖这里）。出问题时回装这一版。
 
+            **默认装 `app-release.apk`**（不可调试；真机会做 AOT 编译，组合/测量快 8–15 倍，
+            转场 35 帧 / 最长 8ms）。`app-debug.apk` 只在需要开发者工具时用 —— 它慢好几倍，
+            **别拿它量性能**。两个包同包名同签名，可互相覆盖安装。
+
             - commit：`${{ github.sha }}`
             - 构建：${{ steps.probe.outputs.stamp }}
             - sha256：`${{ steps.receipt.outputs.sha256 }}`

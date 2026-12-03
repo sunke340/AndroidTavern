@@ -1673,3 +1673,28 @@ LAYOUT_MEASURE / DRAW / SYNC / COMMAND_ISSUE / SWAP_BUFFERS / TOTAL_DURATION`（
 转场结束设为目标页 —— 它永远非空、永远指向一页真在 `pages` 里的页。再加两条：
 - 入场页**只在 `running || warming` 时**才画（`target` 刚变、动画没起来那一帧不许上屏）；
 - `NavAnimation.None` 直接 `shown = target`，否则无动画时新页永远画不出来。
+
+## debug 包的性能不是真实性能（2026-12-03，这一整轮最大的坑）
+
+转场掉帧追了两天（`apk-m266` → `m285`），一路在挖组合/测量/绘制成本；最后发现
+**量错了对象**：CI 一直只出 `assembleDebug` 的包，而 debug 包在真机上有两层额外开销：
+
+1. **系统不做 AOT 编译**（`debuggable` 的包走解释执行 + JIT），Kotlin/Compose 这种
+   CPU 密集的活慢好几倍；
+2. debug 变体还多装 `androidx.compose.ui:ui-tooling`（组合检查器）—— debug 包 15241KB，
+   release 包 11582KB，差的那 4MB 就是它。
+
+同一份代码、同一台机器，只换构建类型（`apk-m286`）：
+
+| 指标 | debug | release |
+|---|---|---|
+| 转场帧数 | 31–35，最长帧 8–33ms | **8/8 次 35 帧 / 最长帧 8ms** |
+| `页面布局 chat`（首次进聊天） | 45–149ms | **11–19ms** |
+| `列表布局` | 11–85ms | **9–12ms** |
+| 7 条气泡组合合计 | 30ms | **2ms** |
+
+**规矩**：
+- 性能结论**只能来自 release 包**。debug 包只用来"能不能跑、日志对不对"。
+- 别再说"debug 差异解释不了"——对**架构性**问题（比如每帧重画两页）确实解释不了，
+  但对**组合/测量/CPU 成本**它是 8–15 倍的量级差。
+- 提优化前先问一句："这个数字是哪个包的？"

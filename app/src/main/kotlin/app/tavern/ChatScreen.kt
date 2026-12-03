@@ -2709,7 +2709,9 @@ private fun round1(value: Double): String {
 private val innerStats = longArrayOf(0L, 0L)
 
 /** 聊天页成本打点（`apk-m280` 起，只写日志，不改行为）：定位"进聊天"那 100–200ms 花在哪。 */
-private const val ChatCostWatch = true
+// `apk-m287` 起**关掉**：气泡/列表/输入区/首屏统计这一组定位完了（结论见接手卡与 pitfalls）。
+// 下次要查聊天页的首帧成本，把这里改回 true 即可（日志 tag=frame）。
+private const val ChatCostWatch = false
 
 /** 单项超过这个时长才记（120Hz 一个 vsync 8.3ms）。 */
 private const val ChatCostWatchMs = 8L
