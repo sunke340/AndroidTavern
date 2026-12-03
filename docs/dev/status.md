@@ -1,19 +1,19 @@
-# 项目状态快照（2026-12-03 · 转场掉帧结案：**装 release 包**，8/8 次转场 35 帧 / 最长帧 8ms）
+# 项目状态快照（2026-12-03 下午 · 转场已结案；在查「玻璃折射轻微闪烁」，已排除逐帧交替）
 
 > **这一页只写"现在是什么状态"**。每次更新**整篇重写**，不堆历史 ——
 > 历史看 git 提交与 [pitfalls.md](pitfalls.md)，规则看 [AGENTS.md](../../AGENTS.md) 与
 > [app/AGENTS.md](../../app/AGENTS.md)，进度看 [compat-matrix.md](../compat-matrix.md)，
 > 需求批口径与两轮回执看 [plan-req-2026-11-30.md](../plan-req-2026-11-30.md)。
-> **接手先读接手卡 [2026-12-03-release-build-and-transition-closeout.md](../handoff/2026-12-03-release-build-and-transition-closeout.md)**。
+> **接手先读接手卡 [2026-12-03-glass-flicker-investigation.md](../handoff/2026-12-03-glass-flicker-investigation.md)**。
 > 与 AGENTS.md 冲突时**以 AGENTS.md 为准**；这里不是规范，别当硬性要求引用。
 
 ## 当前基线
 
 | | |
 |---|---|
-| 代码 | HEAD `apk-m287`（收尾：关掉测量打点） |
+| 代码 | HEAD `apk-m295`（回滚 m294 的冻结实验；= m293 状态：`FrostScale=4` + 玻璃探针在） |
 | 交付包 | **`app-release.apk`**（不可调试）。`app-debug.apk` 只用于要开发者工具时 —— **别拿它量性能**（慢 8–15 倍） |
-| 最新交付 | `apk-m286`（加 release 构建类型）+ `apk-m287`（收尾）。release 真机：**8 次转场全部 35 帧 / 最长帧 8ms** |
+| 最新交付 | `apk-m295`（回滚冻结）。转场结案版是 `apk-m286`：release 真机 **8 次转场全部 35 帧 / 最长帧 8ms** |
 | 真机回执 | 12-03 用户在 **release 包**上验：转场全 35 帧；`页面布局 chat` 11–19ms；进聊天静止期 ~110–165ms、返回 ~55–80ms |
 | CI | 铁律 / 纯 JVM 单测 / debug APK / **release APK** 四个 job；tag 一次出两个包 |
 | 本机测试 | `tools/test-core.sh` 10 模块 208 条（`data` 4 条本机无 SDK，CI 跑） |
@@ -28,6 +28,24 @@
   沿用 `.debug` 包名后缀以便覆盖安装）。`apk-m287` 只是把 `PageCostWatch` / `ChatCostWatch` 关掉。
 - ⚠️ 版本号：`app-debug.apk` 15241KB、`app-release.apk` 11582KB（debug 多装 `ui-tooling`）。
 - 反效果版本（别再装）：`apk-m279`（离场页贴图层 → 滑走页空白）、`apk-m276`、`apk-m274`、`apk-m270`、`apk-m269`。
+
+## 玻璃折射「轻微闪烁」（进行中）
+
+现象：聊天页**输入胶囊**下方有消息滑过时，折射轻微闪烁。
+
+**已经排除**（都有真机数据，细节见接手卡）：
+
+- **不是逐帧交替**：120Hz 探针（`GlassProbe`，74/74 帧、步长 1）慢速滑动下测得
+  `交替比 1.59 / 反相关 +0.22`（同向平滑）。快滚时的 −0.33 是图像去相关的假象。
+- **不是放大网格**：磨砂区差分图自相关在 lag 4/8 都没有峰。
+- **降采样不是主因**：`FrostScale` 8→4 让离线残差降 26%，但用户观感没变。
+
+**已经作废的做法**：把磨砂层"冻住"做对照 —— `apk-m294` 玻璃**直接变黑**（空图层 ⇒ 黑），
+已回退成 `apk-m295`。
+
+**下一步**：换成"**位图拷贝**冻结"再做一次对照（位图是拷贝，不会被节点回收搞空）；
+若闪烁消失即确认来自磨砂层每帧重录，然后做降频/时间维混合；若没消失就二分 `Modifier.blur`
+与着色器。
 
 ## 转场现状（2026-12-03，release 包真机）
 

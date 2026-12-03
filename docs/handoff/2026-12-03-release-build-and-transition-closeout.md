@@ -1,5 +1,8 @@
 # 接手卡 · 2026-12-03 · 转场掉帧结案：**装 release 包**；剩下的只是"动画前的等待"
 
+> ⚠️ **本页不是最新**：最新是 [2026-12-03-glass-flicker-investigation.md](2026-12-03-glass-flicker-investigation.md)
+> （转场/构建类型那部分结论仍然有效，是它的前提）。
+>
 > **本页是最新那份**（上一张 [2026-12-02-transition-snapshot-and-glass.md](2026-12-02-transition-snapshot-and-glass.md) 只作历史读）。
 > 规则 → [AGENTS.md](../../AGENTS.md) + [app/AGENTS.md](../../app/AGENTS.md)｜
 > 现状 → [status.md](../dev/status.md)｜坑 → [pitfalls.md](../dev/pitfalls.md)
