@@ -1819,3 +1819,32 @@ LAYOUT_MEASURE / DRAW / SYNC / COMMAND_ISSUE / SWAP_BUFFERS / TOTAL_DURATION`（
 一次额外的 `eval` 就是几毫秒。要修"系统模糊非平移不变"，只能走便宜的路：
 小 sigma 的多级系统模糊、时间维混合、或者干脆把磨砂做成更"匀"的材质。
 （代码保留着，`BlurInShader = false` 关掉了；真要再试，先想清楚抽头数和帧预算。）
+
+## "磨砂随内容滚动时闪烁"是平台级已知问题，上游判为不可修（2026-12-03 调研）
+
+我们 m295–m301 八个包排到最后去查上游，发现同款症状早有报告：
+[chrisbanes/haze#732 "Blur blinks when scrolling LazyColumn"](https://github.com/chrisbanes/haze/issues/732)
+（2025-12 关闭）。维护者的结论：这是"**平台模糊算法 + edge treatment + 大半径**"的产物，
+"nothing we can really do here"；自定义 runtime shader 只在 Android 13+ 可用且**更慢**，他不打算维护
+（"更慢"我们在 `apk-m300` 亲手验证了：每次 `uContent.eval` 约 +7ms GPU）。
+
+同一条 issue 里 **Dimezis** 给了机制："降采样再升采样就是 **temporal aliasing**；把快照画到更小的
+RenderNode/Bitmap（整数尺寸）会让像素布局很不精确，**滚动 1px 重新录制就会让降采样纹理的像素
+布局明显不同**，模糊图案随之不同 —— 于是闪。用不用 `inputScale` 都会发生，因为 **RenderEffect 的
+模糊内部会按半径大小自己降采样**。"他给的缓解思路是"新旧两帧的模糊结果 30/70 混合"（他没验证），
+chrisbanes 回："That's the basis of a motion blur"。
+
+其他栈的同类修法：
+- **Flutter**（`flutter/engine#55640`）：BackdropFilter 的 blur **tile mode** 原来写死成 `clamp`，
+  提交说明原话："错误的 tile mode 会在内容从前景组件下面滚过时造成刺眼闪烁"，改成可配；
+- **Haze 自己的补丁**：#1361 尺寸变化时保留捕获层（否则转场闪）、#807 捕获层按 blurRadius 外扩；
+- **react-native-blur 2.2.0**：API≤30 干脆自己用 CPU 做"1/8 快照 + 三次盒式模糊 + 放大"；
+- **Backdrop(Kyant0) #116** 的 flicker 是 iOS/skiko 并行渲染竞态（层刚清空就被渲染线程画），
+  与这条不是一类。
+
+平台层"根上"的解：Android 17 QPR2（SDK 37.2）的 `RenderNode.setBackdropRenderEffect` ——
+合成时直接模糊真背景、不经过快照，原理上没有 temporal aliasing。我们这台 sdk=37，够不着。
+
+**结论**：只要走"快照 + 平台模糊"且要"重磨砂"，闪烁就是平台固有的。可选出路只有四条：
+① 让节点边缘不参与模糊（外扩 ≥3σ，`apk-m302` 在验）；② 时间维混合；③ 滚动增量模糊；
+④ 等平台 API。**别再回头怀疑"是不是我们哪里写错了"** —— 已经逐项排除到只剩平台实现。

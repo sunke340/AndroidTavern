@@ -94,10 +94,21 @@ private const val BlurInShader = false
  * `apk-m301` 改走另一条：**多级小 sigma** —— 在 1/FrostScale 的图层上叠几级很小的模糊
  * （每级 2.6px，远小于 42px 的"大 sigma"），期望每级都不触发 Skia 的降采样近似。
  */
-private const val BlurOnFrostLayer = true
+private const val BlurOnFrostLayer = false
 
 /** 图层上叠几级小 sigma 模糊（`apk-m301` 对照）。4 级：等效 sigma = 单级 × 2。 */
 private const val FrostLevels = 4
+
+/**
+ * 玻璃节点向外扩多少个 σ（`apk-m302` 对照）。
+ *
+ * 原来只扩 1σ，但高斯的实际影响范围是 ~3σ —— 可见面的边缘仍然会被"节点外那圈被 clamp 的边"
+ * 影响。Flutter 的 BackdropFilter 就是栽在这上面（"错误的 tile mode 会让内容从前景下面滚过时
+ * 刺眼地闪"）。扩到 3.5σ 之后，可见区离节点边缘 ≥3.5σ，边缘对可见区的贡献可以忽略。
+ *
+ * 代价：节点面积大一圈（胶囊约 +37%），模糊成本按面积走。
+ */
+private const val BlurPadSigma = 3.5f
 
 /**
  * 降采样倍数：内容层按 1/[FrostScale] 录一份小层，放大时的线性插值就是"糊"。
@@ -115,8 +126,10 @@ private const val FrostLevels = 4
  * `apk-m298` 把模糊也关掉：用户确认"**完全顺滑**" —— 于是锁定模糊这一段。
  * `apk-m299` 把模糊挪到图层自己的分辨率上：照旧闪 → 与"糊在哪一层 / sigma 多大"无关。
  * `apk-m300` 想在 AGSL 里自己卷积：GPU 帧时间 7–9ms → 58–68ms，性能墙，已废。
- * `apk-m301`（当前对照）：**多级小 sigma** —— `FrostScale=8`，在 1/8 图层上叠 4 级 2.6px 的模糊。
- * 每级都在 Skia "降采样近似"的阈值以下，理论上每级都是平移不变的卷积，叠起来仍然是。
+ * `apk-m301`（1/8 图层 + 4 级 2.6px）**还是闪** —— 因为"内容降到 1/8"这一步本身就是
+ * Dimezis 说的 `inputScale` temporal aliasing（见接手卡）。
+ * `apk-m302`（当前对照）：回到 4f 与系统模糊，只把**外扩从 1σ 加到 3.5σ**，让玻璃节点边缘
+ * 完全不参与模糊（Flutter 那条"tile mode / 边缘参与 → 内容滚过时闪烁"的线索）。
  *
  * 为什么要这一版：横向看别人的实现（Haze 的 `contentLayer.record { drawContentSafely() }`、
  * Backdrop 的 `layer.record(size)`）**都录全分辨率**，模糊作用在原始分辨率上；而"按 1/N 栅格化
@@ -127,7 +140,7 @@ private const val FrostLevels = 4
  * 代价：磨砂层面积 ×16（整页 1260×2800）。所以这一版**同时**打了磨砂重录耗时与滚动帧统计，
  * 用来看"去掉 1/N 之后要付多少钱"（日志 `tag=glass 磨砂重录…`、`tag=scroll 滚动帧统计…`）。
  */
-internal var FrostScale = 8f
+internal var FrostScale = 4f
     private set
 
 /** 上一次打过日志的磨砂层尺寸（只在尺寸变化时报一次，不刷屏）。 */
@@ -488,10 +501,11 @@ fun GlassSurface(
     val palette = LocalTavernPalette.current
     val surface = MaterialTheme.colorScheme.surface
     val density = LocalDensity.current
-    // 着色器模糊的抽头最远到 1.15σ·√2 ≈ 1.63σ，外扩得比 σ 更大，否则边缘会采到节点外（发暗）
-    val pad = with(density) {
-        if (BlurInShader) (blurRadius * 1.8f).roundToPx() else blurRadius.roundToPx()
-    }
+    // 外扩多少：模糊要能采到面**外面**的内容，否则边缘会被 clamp 成直纹；
+    // 更要紧的是，节点边缘**不该参与可见区域的模糊** —— 否则那块被 clamp 的边会随内容滚动
+    // 参与计算（Flutter 那个 "错误的 tile mode 导致内容滚过时闪烁" 的坑就是这个）。
+    // 高斯的实际影响范围约 3σ，所以外扩取 [BlurPadSigma]σ，让可见面的边缘离节点边缘足够远。
+    val pad = with(density) { (blurRadius * if (BlurInShader) 1.8f else BlurPadSigma).roundToPx() }
     var nodeOrigin by remember { mutableStateOf(Offset.Zero) }
 
     // 液态玻璃：把这条磨砂层当"底片"喂给着色器，边缘做真折射。
