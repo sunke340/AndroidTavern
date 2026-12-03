@@ -230,10 +230,23 @@ jobs:
               CERT=$(printf '%s' "$RAW" | sed 's/../&:/g; s/:$//')
             fi
           fi
+          # release 包（真正交付的那个）也报一份，否则"三验"只能验到 debug 包
+          SHA256_REL=""; CERT_REL=""
+          if [ -f out/app-release.apk ]; then
+            SHA256_REL=$(sha256sum out/app-release.apk | cut -d' ' -f1)
+            if [ -n "$APKSIGNER" ]; then
+              RAW_REL=$("$APKSIGNER" verify --print-certs out/app-release.apk 2>/dev/null | grep -i "SHA-256 digest" | head -1 | sed 's/.*digest: *//' | tr -d ': \r\n' | tr 'a-f' 'A-F')
+              if [ -n "$RAW_REL" ]; then
+                CERT_REL=$(printf '%s' "$RAW_REL" | sed 's/../&:/g; s/:$//')
+              fi
+            fi
+          fi
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
           echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
           echo "cert=$CERT" >> "$GITHUB_OUTPUT"
-          echo "回执 sha256=$SHA256 build_id=$BUILD_ID cert=$CERT"
+          echo "sha256_release=$SHA256_REL" >> "$GITHUB_OUTPUT"
+          echo "cert_release=$CERT_REL" >> "$GITHUB_OUTPUT"
+          echo "回执 debug=$SHA256 debug_sign=$CERT | release=$SHA256_REL release_sign=$CERT_REL"
           exit 0
 
       # artifact 下载要登录；release 资产公开可下，手机浏览器点一下就能装。
@@ -254,6 +267,8 @@ jobs:
             - sha256：`${{ steps.receipt.outputs.sha256 }}`
             - BUILD_ID 所在 dex：`${{ steps.receipt.outputs.build_id }}`
             - 签名：`${{ steps.receipt.outputs.cert }}`
+            - release 包 sha256：`${{ steps.receipt.outputs.sha256_release }}`
+            - release 包签名：`${{ steps.receipt.outputs.cert_release }}`
 
       # 回退点：打 apk-* tag 就把它构建出来钉成一个独立 release（资产不会被后续构建覆盖）。
       # 例：git tag apk-m0 && git push origin apk-m0
@@ -277,6 +292,8 @@ jobs:
             - sha256：`${{ steps.receipt.outputs.sha256 }}`
             - BUILD_ID 所在 dex：`${{ steps.receipt.outputs.build_id }}`
             - 签名：`${{ steps.receipt.outputs.cert }}`
+            - release 包 sha256：`${{ steps.receipt.outputs.sha256_release }}`
+            - release 包签名：`${{ steps.receipt.outputs.cert_release }}`
 
       - name: 失败时公开日志
         if: failure()
