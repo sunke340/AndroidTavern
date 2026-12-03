@@ -236,11 +236,14 @@ fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
 
     // 列表状态提到这里：串流时要判断"是不是贴在底部"（只在底部才跟着抬画面）
     val listState = rememberLazyListState()
-    // 玻璃"逐帧闪烁"探针（`apk-m289`）：第一次滑动聊天列表时，用 PixelCopy 连抽 72 帧玻璃区
+    // 玻璃"逐帧闪烁"探针（`apk-m290`）：第一次滑动聊天列表时，用 PixelCopy 连抽 72 帧玻璃区
     // （合成后的窗口画面，不经过相机），算"交替比"。每次进程只跑一次，抓完即收手。
+    // ⚠️ `LocalView.current` 是 @Composable 读，必须在组合期拿好再传进协程
+    // （第一版写在 LaunchedEffect 里面，CI 直接报 "Composable invocations can only happen ..."）。
+    val probeView = LocalView.current
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) {
-            GlassProbe.runOnce(LocalView.current)
+            GlassProbe.runOnce(probeView)
         }
     }
 
