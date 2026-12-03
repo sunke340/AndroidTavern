@@ -57,8 +57,22 @@ import kotlinx.coroutines.launch
 /** 玻璃高斯半径。有 RenderEffect 时把放大后的磨砂再磨细一遍；没有也不影响下限。 */
 internal val GlassBlur = 12.dp
 
-/** 降采样倍数：内容层按 1/[FrostScale] 录一份小层，放大时的线性插值就是"糊"。 */
-private const val FrostScale = 8f
+/**
+ * 降采样倍数：内容层按 1/[FrostScale] 录一份小层，放大时的线性插值就是"糊"。
+ *
+ * ⚠️ `apk-m288` 从 8 降到 4，是为了查"内容在玻璃下方滑过时折射轻微闪烁"：
+ * 真机录屏逐帧分析（190 帧）显示，**闪烁集中在胶囊两端的圆角**——对齐掉整体平移后的残差
+ * 左端 3.17 / 中段 1.26 / 右端 2.76。那正好是折射位移最大、降采样走样最重的地方。
+ * 假设：1/8 栅格化没有 mipmap，两端把大片内容压进窄带 → 逐帧相位跳变。
+ * 预测：降到 4 之后两端残差应接近中段。代价是磨砂层面积 ×4（录制成本）。
+ *
+ * 改回 8 就是退回旧观感；两个值都验证过再定稿（别只看一版）。
+ */
+internal var FrostScale = 4f
+    private set
+
+/** 上一次打过日志的磨砂层尺寸（只在尺寸变化时报一次，不刷屏）。 */
+private var loggedFrostSize = IntSize.Zero
 
 /** 玻璃白底浓度：越高越像奶白塑料，越低越透。手感调这里。 */
 private const val GlassFillAlpha = 0.34f
@@ -135,11 +149,21 @@ internal fun DrawScope.recordFrostOf(
     size: IntSize,
     content: DrawScope.() -> Unit,
 ) {
+    val frostSize = IntSize(
+        (size.width / FrostScale).toInt().coerceAtLeast(1),
+        (size.height / FrostScale).toInt().coerceAtLeast(1),
+    )
+    // 只在层尺寸变化时报一次：确认档位生效了没有、层有多大（成本跟这个面积成正比）
+    if (size != loggedFrostSize) {
+        loggedFrostSize = size
+        AppLog.i(
+            "glass",
+            "磨砂层 内容=${size.width}x${size.height} 层=${frostSize.width}x${frostSize.height} " +
+                "scale=$FrostScale",
+        )
+    }
     frost.record(
-        size = IntSize(
-            (size.width / FrostScale).toInt().coerceAtLeast(1),
-            (size.height / FrostScale).toInt().coerceAtLeast(1),
-        ),
+        size = frostSize,
     ) {
         scale(1f / FrostScale, 1f / FrostScale, pivot = Offset.Zero) { content() }
     }
